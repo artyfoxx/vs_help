@@ -649,7 +649,7 @@ def fix_border(clip: vs.VideoNode, /, *args: list[str | int | list[int] | bool])
             1 и -1 - деление и умножение
             2 и -2 - логарифм и экспонента
             3 и -3 - корень и экспонента.
-        mean: Режим "crazy_plane_stats". По умолчанию 0 (среднее арифметическое).
+        mean: Режим "artyfox.Mean". По умолчанию 'am' (среднее арифметическое).
         clamp: Фиксация яркости исправленного целевого столбца/строки между максимумом и минимумом донорского
             столбца/строки. По умолчанию True.
     
@@ -684,7 +684,7 @@ def fix_border(clip: vs.VideoNode, /, *args: list[str | int | list[int] | bool])
             1 and -1 - division and multiplication
             2 and -2 - logarithm and exponential
             3 and -3 - root and exponential.
-        mean: "crazy_plane_stats" mode. Default is 0 (arithmetic mean).
+        mean: "artyfox.Mean" mode. Default is 'am' (arithmetic mean).
         clamp: Clamps the brightness of the corrected target column/row between the maximum and minimum of the donor
             column/row. Defaults to True.
     
@@ -709,13 +709,16 @@ def fix_border(clip: vs.VideoNode, /, *args: list[str | int | list[int] | bool])
         raise TypeError(f'{func_name}: Unsupported color family')
     
     def correction(clip: vs.VideoNode, axis: str, target: int | list[int], donor: int | list[int], limit: int = 0,
-                   shift: int = 0, curve: int = 1, mean: int = 0, clamp: bool = True) -> vs.VideoNode:
+                   shift: int = 0, curve: int = 1, mean: str = 'am', clamp: bool = True) -> vs.VideoNode:
         
         if not isinstance(limit, int) or limit > 255 or limit < -255:
             raise ValueError(f'{func_name}: "limit" must be "int" with -255 <= "limit" <= 255')
         
         if not isinstance(shift, int) or shift > 255 or shift < -255:
             raise ValueError(f'{func_name}: "shift" must be "int" with -255 <= "shift" <= 255')
+        
+        if mean not in means:
+            raise ValueError(f'{func_name}: Invalid mean={mean}')
         
         if clip.format.sample_type == vs.INTEGER:
             factor = 1 << clip.format.bits_per_sample - 8
@@ -761,7 +764,7 @@ def fix_border(clip: vs.VideoNode, /, *args: list[str | int | list[int] | bool])
             case _:
                 raise TypeError(f'{func_name}: "donor" must be "int" or "list[int]"')
         
-        def stats_x(clip: vs.VideoNode, x: list[int], w: int, mean: int) -> vs.VideoNode:
+        def stats_x(clip: vs.VideoNode, x: list[int], w: int, mean: str) -> vs.VideoNode:
             
             if all(0 <= i < w for i in x):
                 pass
@@ -770,12 +773,12 @@ def fix_border(clip: vs.VideoNode, /, *args: list[str | int | list[int] | bool])
             else:
                 raise ValueError(f'{func_name}: {x} is out of range')
             
-            return crazy_plane_stats.__wrapped__(
+            return core.artyfox.Mean(
                 core.std.StackHorizontal([core.std.Crop(clip, i, w - i - 1, 0, 0) for i in x]),
                 mean, norm=False
                 )
         
-        def stats_y(clip: vs.VideoNode, y: list[int], h: int, mean: int) -> vs.VideoNode:
+        def stats_y(clip: vs.VideoNode, y: list[int], h: int, mean: str) -> vs.VideoNode:
             
             if all(0 <= i < h for i in y):
                 pass
@@ -784,7 +787,7 @@ def fix_border(clip: vs.VideoNode, /, *args: list[str | int | list[int] | bool])
             else:
                 raise ValueError(f'{func_name}: {y} is out of range')
             
-            return crazy_plane_stats.__wrapped__(
+            return core.artyfox.Mean(
                 core.std.StackVertical([core.std.Crop(clip, 0, 0, i, h - i - 1) for i in y]),
                 mean, norm=False
                 )
@@ -819,8 +822,9 @@ def fix_border(clip: vs.VideoNode, /, *args: list[str | int | list[int] | bool])
         
         return clip
     
-    means = ['arithmetic_mean', 'geometric_mean', 'arithmetic_geometric_mean', 'harmonic_mean', 'contraharmonic_mean',
-             'root_mean_square', 'root_mean_cube', 'median']
+    means = dict(am='arithmetic_mean', gm='geometric_mean', agm='arithmetic_geometric_mean',
+                 hm='harmonic_mean', chm='contraharmonic_mean', rms='root_mean_square', rmc='root_mean_cube',
+                 median='median')
     
     for i in args:
         if not isinstance(i, list) or len(i) < 4 or len(i) > 9:
@@ -1001,12 +1005,15 @@ def destripe(clip: vs.VideoNode, dx: int | None = None, dy: int | None = None, k
     clip = core.std.SetFieldBased(clip, 0).std.SeparateFields(tff).std.SetFieldBased(0)
     fields = [clip[::2], clip[1::2]]
     
-    fields[0] = getattr(core.descale, f'De{kernel}')(fields[0], dx, dy, **descale_args)
-    fields[1] = getattr(core.descale, f'De{kernel}')(fields[1], dx, dy, **second_args)
+    fields[0] = core.artyfox.Descale(fields[0], dx, dy, kernel=kernel, **descale_args)
+    fields[1] = core.artyfox.Descale(fields[1], dx, dy, kernel=kernel, **second_args)
     
     if restripe:
-        fields[0] = getattr(core.descale, kernel.capitalize())(fields[0], w, h // 2, **descale_args)
-        fields[1] = getattr(core.descale, kernel.capitalize())(fields[1], w, h // 2, **second_args)
+        resize_keys = {'src_left', 'src_top', 'src_width', 'src_height', 'b', 'c', 'taps', 'confine'}
+        descale_args = {key: value for key, value in descale_args.items() if key in resize_keys}
+        second_args = {key: value for key, value in second_args.items() if key in resize_keys}
+        fields[0] = core.artyfox.Resize(fields[0], w, h // 2, kernel=kernel, gamma='none', **descale_args)
+        fields[1] = core.artyfox.Resize(fields[1], w, h // 2, kernel=kernel, gamma='none', **second_args)
     
     clip = core.std.Interleave(fields)
     clip = core.std.DoubleWeave(clip, tff)[::2]
@@ -1060,7 +1067,7 @@ def daa(clip: vs.VideoNode, weight: float = 0.5, planes: int | list[int] | None 
 
 @float_decorator()
 def average_fields(clip: vs.VideoNode, /, weight: float = 0.5, shift: int | list[int] = 0,
-                   curve: int | list[int | None] = 1, mode: int = 0, mean: int = 0) -> vs.VideoNode:
+                   curve: int | list[int | None] = 1, mode: int = 0, mean: str = 'am') -> vs.VideoNode:
     """Just an experiment. It leads to a common denominator of the average normalized values of the fields of one frame.
     
     Ideally, it should fix interlaced fades painlessly, but in practice this does not always happen.
@@ -1101,7 +1108,7 @@ def average_fields(clip: vs.VideoNode, /, weight: float = 0.5, shift: int | list
             raise ValueError(f'{func_name}: "curve" must be "int" or list[int | None]')
     
     def simple_average(clip: vs.VideoNode, weight: float, shift: int, curve: int | None, mode: int,
-                       mean: int) -> vs.VideoNode:
+                       mean: str) -> vs.VideoNode:
         
         if weight == 0:
             expr0 = f'x.{means[mean]} {shift} +'
@@ -1136,7 +1143,7 @@ def average_fields(clip: vs.VideoNode, /, weight: float = 0.5, shift: int | list
         
         match mode:
             case 0:
-                clip = crazy_plane_stats.__wrapped__(core.std.SeparateFields(clip, True), mean, norm=False)
+                clip = core.artyfox.Mean(core.std.SeparateFields(clip, True), mean, norm=False)
                 fields = [clip[::2], clip[1::2]]
                 
                 match weight:
@@ -1152,8 +1159,7 @@ def average_fields(clip: vs.VideoNode, /, weight: float = 0.5, shift: int | list
                 clip = core.std.SetFieldBased(clip, 0)
             case 1:
                 h = clip.height
-                clips = [crazy_plane_stats.__wrapped__(core.std.Crop(clip, 0, 0, i, h - i - 1), mean, norm=False)
-                         for i in range(h)]
+                clips = [core.artyfox.Mean(core.std.Crop(clip, 0, 0, i, h - i - 1), mean, norm=False) for i in range(h)]
                 
                 match weight:
                     case 0:
@@ -1178,8 +1184,12 @@ def average_fields(clip: vs.VideoNode, /, weight: float = 0.5, shift: int | list
         
         return clip
     
-    means = ['arithmetic_mean', 'geometric_mean', 'arithmetic_geometric_mean', 'harmonic_mean', 'contraharmonic_mean',
-             'root_mean_square', 'root_mean_cube', 'median']
+    means = dict(am='arithmetic_mean', gm='geometric_mean', agm='arithmetic_geometric_mean',
+                 hm='harmonic_mean', chm='contraharmonic_mean', rms='root_mean_square', rmc='root_mean_cube',
+                 median='median')
+    
+    if mean not in means:
+        raise ValueError(f'{func_name}: Invalid mean={mean}')
     
     if space == vs.YUV:
         clips = core.std.SplitPlanes(clip)
@@ -2010,7 +2020,7 @@ def after_mask(clip: vs.VideoNode, /, boost: bool = False, offset: float = 0.0, 
 @float_decorator()
 def search_field_diffs(clip: vs.VideoNode, /, mode: int | list[int] = 0, thr: float | list[float] = 0.001,
                        div: float | list[float] = 2.0, frames: list[int] | None = None, output: str | None = None,
-                       plane: int = 0, mean: int = 0, check: bool = False) -> vs.VideoNode:
+                       plane: int = 0, mean: str = 'am', check: bool = False) -> vs.VideoNode:
     """Search for deinterlacing failures after ftm/vfm and similar filters, the result is saved to a text file.
     
     The principle of operation is quite simple - each frame is divided into fields and absolute normalized difference
@@ -2061,7 +2071,7 @@ def search_field_diffs(clip: vs.VideoNode, /, mode: int | list[int] = 0, thr: fl
         plane: the position of the planar for calculating the absolute normalized difference.
             The default is "0" (luminance planar).
         
-        mean: CrazyPlaneStats mode, by default is "0".
+        mean: artyfox.Mean mode, by default is "am".
         
         check: visually checks found frames, default is "False"
     """
@@ -2211,16 +2221,19 @@ def search_field_diffs(clip: vs.VideoNode, /, mode: int | list[int] = 0, thr: fl
         
         return clip
     
-    means = ['arithmetic_mean', 'geometric_mean', 'arithmetic_geometric_mean', 'harmonic_mean', 'contraharmonic_mean',
-             'root_mean_square', 'root_mean_cube', 'median']
+    means = dict(am='arithmetic_mean', gm='geometric_mean', agm='arithmetic_geometric_mean',
+                 hm='harmonic_mean', chm='contraharmonic_mean', rms='root_mean_square', rmc='root_mean_cube',
+                 median='median')
+    
+    if mean not in means:
+        raise ValueError(f'{func_name}: Invalid mean={mean}')
     
     temp = core.std.SetFieldBased(clip, 0).std.SeparateFields(True)
     fields = [temp[::2], temp[1::2]]
     diff_avg2 = core.std.Expr(fields, ['x y - abs' if i == plane else '' for i in range(num_p)])
     
-    clip = core.akarin.PropExpr([clip, crazy_plane_stats.__wrapped__(fields[0], mean, plane),
-                                 crazy_plane_stats.__wrapped__(fields[1], mean, plane),
-                                 crazy_plane_stats.__wrapped__(diff_avg2, mean, plane)],
+    clip = core.akarin.PropExpr([clip, core.artyfox.Mean(fields[0], mean, plane),
+                                 core.artyfox.Mean(fields[1], mean, plane), core.artyfox.Mean(diff_avg2, mean, plane)],
                                 lambda: dict(avg0=f'y.{means[mean]}', avg1=f'z.{means[mean]}', avg2=f'a.{means[mean]}'))
     
     if check:
@@ -2436,7 +2449,7 @@ def delcomb(clip: vs.VideoNode, thr1: float = 100, thr2: float = 5, mode: int = 
     
     filt = core.std.MaskedMerge(clip, filt, mask, planes=planes, first_plane=True)
     
-    clip = core.akarin.Select([clip, filt], crazy_plane_stats(mask),
+    clip = core.akarin.Select([clip, filt], core.artyfox.Mean(mask),
                               f'x.arithmetic_mean {thr2 * factor / (256 * factor - 1)} > 1 0 ?')
     
     return clip
@@ -4046,103 +4059,6 @@ def vs_convolution(clip: vs.VideoNode, /, mode: str | list[int] | list[list[int]
     
     return clip
 
-@float_decorator()
-def crazy_plane_stats(clip: vs.VideoNode, /, mode: int | list[int] = 0, plane: int = 0,
-                      norm: bool = True) -> vs.VideoNode:
-    """Calculates arithmetic mean, geometric mean, arithmetic-geometric mean, harmonic mean, contraharmonic mean,
-    root mean square, root mean cube and median, depending on the mode.
-    
-    The result is written to the frame properties with the corresponding name.
-    """  # noqa: D205
-    func_name = 'crazy_plane_stats'
-    
-    if not isinstance(clip, vs.VideoNode):
-        raise TypeError(f'{func_name} the clip must be of the vs.VideoNode type')
-    
-    if clip.format.color_family not in {vs.YUV, vs.GRAY}:
-        raise TypeError(f'{func_name}: Unsupported color family')
-    
-    num_p = clip.format.num_planes
-    
-    if not isinstance(plane, int) or plane < 0 or plane >= num_p:
-        raise ValueError(f'{func_name}: invalid "plane"')
-    
-    if clip.format.sample_type == vs.INTEGER:
-        full = (1 << clip.format.bits_per_sample) - 1
-        isfloat = False
-    else:
-        full = 1
-        isfloat = True
-        norm = False
-    
-    match mode:
-        case int() if 0 <= mode <= 7:
-            mode = [mode]
-        case list() if mode and all(isinstance(i, int) and 0 <= i <= 7 for i in mode):
-            pass
-        case _:
-            raise ValueError(f'{func_name}: invalid "mode"')
-    
-    if 2 in mode:
-        if 0 not in mode:
-            mode.append(0)
-        if 1 not in mode:
-            mode.append(1)
-        mode.sort()
-    
-    if not isinstance(norm, bool):
-        raise TypeError(f'{func_name}: invalid "norm"')
-    
-    def frame_stats(n: int, f: vs.VideoFrame) -> vs.VideoFrame:
-        
-        fout = f.copy()
-        
-        matrix = np.asarray(f[plane])
-        
-        fout.props['maximum'] = np.amax(matrix).astype(np.float64) if isfloat else int(np.amax(matrix))
-        fout.props['minimum'] = np.amin(matrix).astype(np.float64) if isfloat else int(np.amin(matrix))
-        
-        for i in mode:
-            match i:
-                case 0:
-                    avg = avg_a = np.mean(matrix, dtype=np.float64)
-                    name = 'arithmetic_mean'
-                case 1:
-                    avg = avg_g = np.exp(np.mean(np.log(matrix, dtype=np.float64)))
-                    name = 'geometric_mean'
-                case 2:
-                    avg = (np.pi * (avg_a + avg_g) /
-                           special.ellipk(np.square(avg_a - avg_g) / np.square(avg_a + avg_g)) / 4)
-                    name = 'arithmetic_geometric_mean'
-                case 3:
-                    avg = matrix.size / np.sum(np.reciprocal(matrix, dtype=np.float64))
-                    name = 'harmonic_mean'
-                case 4:
-                    avg = (np.mean(np.square(matrix, dtype=np.float64 if isfloat else np.uint32), dtype=np.float64) /
-                           np.mean(matrix, dtype=np.float64))
-                    name = 'contraharmonic_mean'
-                case 5:
-                    avg = np.sqrt(np.mean(np.square(matrix, dtype=np.float64 if isfloat else np.uint32),
-                                          dtype=np.float64))
-                    name = 'root_mean_square'
-                case 6:
-                    avg = np.cbrt(np.mean(matrix.astype(np.float64 if isfloat else np.uint64) ** 3, dtype=np.float64))
-                    name = 'root_mean_cube'
-                case 7:
-                    avg = np.median(matrix.astype(np.float64) if isfloat else matrix)
-                    name = 'median'
-            
-            if norm:
-                avg /= full
-            
-            fout.props[name] = avg
-        
-        return fout
-    
-    clip = core.std.ModifyFrame(clip=clip, clips=clip, selector=frame_stats)
-    
-    return clip
-
 def out_of_range_search(clip: vs.VideoNode, lower: int | None = None, upper: int | None = None, output: str | None = None,
                         planes: int | list[int] | None = None) -> vs.VideoNode:
     """Searches for pixel values outside the specified range. The found values are written to a text file."""
@@ -4251,7 +4167,7 @@ def out_of_range_search(clip: vs.VideoNode, lower: int | None = None, upper: int
     return clip
 
 def rescaler(clip: vs.VideoNode, dx: float | None = None, dy: float | None = None, kernel: str = 'bilinear',
-             mode: int = 5, upscaler: Callable | None = None, ratio: float = 1.0,
+             mode: int = 1, upscaler: Callable | None = None, ratio: float = 1.0,
              **descale_args: Any) -> vs.VideoNode:
     """[RU] Рескейлер клипа в указанное разрешение (в том числе дробное) и обратно.
     
@@ -4261,21 +4177,18 @@ def rescaler(clip: vs.VideoNode, dx: float | None = None, dy: float | None = Non
             Если не задано, то вычисляется автоматически (ширина клипа * dy / высота клипа).
         dy: Высота клипа для рескейла по вертикали. Может быть целой или дробной.
             Если не задано, то вычисляется автоматически (высота клипа * 2 / 3).
-        kernel: Строка с именем ядра для рескейла. Поддерживаются следующие ядра:
-            ['bilinear', 'bicubic', 'lanczos', 'spline16', 'spline36', 'spline64', 'point']. По умолчанию 'bilinear'.
+        kernel: Строка с именем ядра для рескейла. Поддерживаются любые ядра из artyfox.Resize. По умолчанию 'bilinear'.
         mode: Битовая маска для выбора различных режимов рескейла. Поддерживаются следующие значения:
             mode & 1: 0 - целочисленный рескейл, 1 - дробный.
             mode & 2: 0 - стандартная обработка dx и dy, 2 - режим студийного разрешения, принимает на вход
                 целочисленное студийное разрешение и автоматически вычисляет дробные dx и dy с макс. точностью.
                 Подробнее тут:
                 https://web.archive.org/web/20231123073420/https://anibin.blogspot.com/2014/01/blog-post_3155.html
-            mode & 12: 0 - обратный апскейл через библиотеку descale, 4 - через artyfox, 8 - через fmtconv.
-            По умолчанию 5 (1 + 0 + 4).
-        upscaler: Функция для апскейла. По умолчанию None (внутренняя функция, задающаяся через mode & 12).
+            По умолчанию 1 (1 + 0).
+        upscaler: Функция для апскейла. По умолчанию None (внутренняя функция, artyfox.Resize).
             Внешняя функция должна принимать на вход клип для апскейла, а также его новые ширину и высоту плюс
-            координаты точки начала и размер области входного клипа, подвергаемой апскейлу, в формате artyfox
-            ("src_left", "src_top", "src_width", "src_height") или fmtconv ("sx", "sy", "sw", "sh").
-            Упавление форматом задаётся через mode & 12. Любые другие параметры, которые могут потребоваться для
+            координаты точки начала и размер области входного клипа, подвергаемой апскейлу, в формате
+            ("src_left", "src_top", "src_width", "src_height"). Любые другие параметры, которые могут потребоваться для
             апскейла, должны быть переданы заранее через functools.partial.
         ratio: Множитель коррекции результата при автоматическом вычислении dx или dy. По умолчанию 1.0.
         descale_args: Дополнительные параметры для функции descale. В целочисленном режиме (mode & 1 == 0) могут быть
@@ -4296,21 +4209,19 @@ def rescaler(clip: vs.VideoNode, dx: float | None = None, dy: float | None = Non
             If not specified, it is calculated automatically (clip width * dy / clip height).
         dy: Clip height to rescale vertically. Can be integer or fractional.
             If not specified, it is calculated automatically (clip height * 2 / 3).
-        kernel: String with the name of the kernel to rescale. The following kernels are supported:
-            ['bilinear', 'bicubic', 'lanczos', 'spline16', 'spline36', 'spline64', 'point']. Defaults to 'bilinear'.
+        kernel: String with the name of the kernel to rescale. Any kernels from artyfox.Resize are supported.
+            Defaults to 'bilinear'.
         mode: Bitmask to select different rescaling modes. The following values are supported:
             mode & 1: 0 - integer rescaling, 1 - fractional.
             mode & 2: 0 - standard dx and dy processing, 2 - studio resolution mode, takes integer studio resolution
                 as input and automatically calculates fractional dx and dy with max accuracy.
                 More details here:
                 https://web.archive.org/web/20231123073420/https://anibin.blogspot.com/2014/01/blog-post_3155.html
-            mode & 12: 0 - inverse upscaling via descale library, 4 - via artyfox, 8 - via fmtconv.
-            Default is 5 (1 + 0 + 4).
-        upscaler: Function for upscaling. Defaults to None (internal function, set via mode & 12).
+            Default is 1 (1 + 0).
+        upscaler: Function for upscaling. Defaults to None (internal function, artyfox.Resize).
             External function should take as input the clip to be upscaled, as well as its new width and height, plus
-            the coordinates of the start point and the size of the area of the input clip to be upscaled, in artyfox
-            ("src_left", "src_top", "src_width", "src_height") or fmtconv ("sx", "sy", "sw", "sh") format.
-            Format control is set via mode & 12. Any other parameters that may be needed for
+            the coordinates of the start point and the size of the area of the input clip to be upscaled, in
+            ("src_left", "src_top", "src_width", "src_height") format. Any other parameters that may be needed for
             upscaling should be passed in advance via functools.partial.
         ratio: The multiplier by which to correct the result when automatically calculating dx or dy. Defaults to 1.0.
         descale_args: Additional parameters for the descale function. In integer mode (mode & 1 == 0), the coordinates
@@ -4353,9 +4264,6 @@ def rescaler(clip: vs.VideoNode, dx: float | None = None, dy: float | None = Non
             dy = dy * 1080 / 1088
         else:
             raise ValueError(f'{func_name}: Unsupported resolution for studio resolution mode')
-    
-    if kernel not in {'bilinear', 'bicubic', 'lanczos', 'spline16', 'spline36', 'spline64', 'point'}:
-        raise ValueError(f'{func_name}: invalid "kernel": {kernel}')
     
     match dx, dy, mode & 1:
         case None, None, 1:
@@ -4427,28 +4335,15 @@ def rescaler(clip: vs.VideoNode, dx: float | None = None, dy: float | None = Non
         case _:
             raise TypeError(f'{func_name}: invalid "dx"')
     
-    clip = getattr(core.descale, f'De{kernel}')(clip, dx, dy, **descale_args)
+    clip = core.artyfox.Descale(clip, dx, dy, kernel=kernel, **descale_args)
     
-    match upscaler, mode & 12:
-        case None, 0:
-            clip = getattr(core.descale, kernel.capitalize())(clip, w, h, **descale_args)
-        case None, 4:
-            resize_keys = set('src_left', 'src_top', 'src_width', 'src_height', 'b', 'c', 'taps')
+    match upscaler:
+        case None:
+            resize_keys = {'src_left', 'src_top', 'src_width', 'src_height', 'b', 'c', 'taps', 'confine'}
             resize_args = {key: value for key, value in descale_args.items() if key in resize_keys}
             clip = core.artyfox.Resize(clip, w, h, kernel=kernel, gamma='none', **resize_args)
-        case None, 8:
-            fmtc_keys = dict(src_left='sx', src_top='sy', src_width='sw', src_height='sh',
-                             b='a1', c='a2', taps='taps')
-            fmtc_args = {fmtc_keys[key]: value for key, value in descale_args.items() if key in fmtc_keys}
-            clip = core.fmtc.resample(clip, w, h, kernel=kernel, **fmtc_args)
-        case Callable(), 0 | 4:
+        case Callable():
             clip = upscaler(clip, w, h, **{key: value for key, value in descale_args.items() if key in crop_keys})
-        case Callable(), 8:
-            fmtc_keys = dict(src_left='sx', src_top='sy', src_width='sw', src_height='sh')
-            fmtc_args = {fmtc_keys[key]: value for key, value in descale_args.items() if key in fmtc_keys}
-            clip = upscaler(clip, w, h, **fmtc_args)
-        case None | Callable(), _:
-            raise TypeError(f'{func_name}: invalid "mode & 12"')
         case _:
             raise TypeError(f'{func_name}: invalid "upscaler"')
     
@@ -4475,13 +4370,13 @@ def sc_detect(clip: vs.VideoNode, thr: float = 0.1, luma_only: bool = False) -> 
     factor = 1 << clip.format.bits_per_sample - 8
     
     if luma_only:
-        diff = crazy_plane_stats(core.std.Expr([clip, shift_clip(clip, -1)], ['x y - abs'] + [''] * (num_p - 1)))
+        diff = core.artyfox.Mean(core.std.Expr([clip, shift_clip(clip, -1)], ['x y - abs'] + [''] * (num_p - 1)))
         clip = core.akarin.PropExpr([clip, diff], lambda: dict(
             _SceneChangeNext=f'y.arithmetic_mean {thr * factor / (256 * factor - 1)} > 1 0 ?'))
         clip = core.akarin.PropExpr([clip, shift_clip(clip, 1)], lambda: dict(_SceneChangePrev='y._SceneChangeNext'))
     else:
         diff = core.std.Expr([clip, shift_clip(clip, -1)], 'x y - abs')
-        diffs = [crazy_plane_stats(i) for i in core.std.SplitPlanes(diff)]
+        diffs = [core.artyfox.Mean(i) for i in core.std.SplitPlanes(diff)]
         clip = core.akarin.PropExpr([clip, *diffs], lambda: dict(
             _SceneChangeNext=('y.arithmetic_mean z.arithmetic_mean a.arithmetic_mean max max '
                               f'{thr * factor / (256 * factor - 1)} > 1 0 ?')))
@@ -4491,9 +4386,10 @@ def sc_detect(clip: vs.VideoNode, thr: float = 0.1, luma_only: bool = False) -> 
 
 def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: float | list[float] | None = None,
               frames: int | list[int | None] | None = None, kernel: str | list[str] = 'bilinear', sigma: int = 0,
-              mark: bool = False, output: str | None = None, thr: float = 0.015, crop: int = 5, mean: int = 1,
-              interim: bool = False, yscale: str = 'log', figsize: tuple[int, int] = (16, 9),
-              layout: str | None = 'tight', style: str | list[str] = 'fast', **descale_args: Any) -> vs.VideoNode:
+              mark: bool = False, output: str | None = None, metric: str = 'msad', thr: float = 0.015,
+              crop: int = 5, mean: int = 1, interim: bool = False, yscale: str = 'log',
+              figsize: tuple[int, int] = (16, 9), layout: str | None = 'tight', style: str | list[str] = 'fast',
+              **descale_args: Any) -> vs.VideoNode:
     """[RU] Ещё одна никому (кроме меня) не нужная реализация getnative.
     
     Основные отличия:
@@ -4503,6 +4399,7 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
     - Возможность прогона клипа с двумя отстоящими на единицу значениями параметров и вывод результата их деления.
     - Рассчёт среднего по всему клипу и вывод всех промежуточных результатов в общих границах координат.
     - Тонкая настройка графика, включая масштаб шкалы, размер фигуры, выравнивание осей и выбор стиля.
+    - Собственные реализации Resize и Descale с более точной математикой.
     
     Args:
         clip: Входной клип (поддерживается только 32-битный GRAY).
@@ -4515,8 +4412,8 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
         frames: Область клипа для обработки. Может быть целым или списком. Если не задано, то обрабатывается весь клип.
             Если задано списком, то он должен содержать 3 значения: начало, конец и шаг. Конец не включительный.
             Начало и конец могут быть None, тогда вместо них будут начало и конец клипа соответственно.
-        kernel: Строка или список строк с именами ядер для рескейла. Поддерживаются следующие ядра:
-            ['bilinear', 'bicubic', 'lanczos', 'spline16', 'spline36', 'spline64', 'point']. По умолчанию 'bilinear'.
+        kernel: Строка или список строк с именами ядер для рескейла. Поддерживаются любые ядра из artyfox.Resize.
+            По умолчанию 'bilinear'.
             'all' - автоматический перебор всех популярных комбинаций ядер и их вторичных параметров. Указание
             дополнительных аргументов в виде списков в этом режиме не поддерживается, а вторичные параметры ядер
             перезапишутся значениями из пересета. Вот сопоставление ядер и их вторичных параметров:
@@ -4538,6 +4435,8 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
         sigma: Сигма для сглаживания результата по Гауссу. По умолчанию 0.
         mark: Вывод на график(и) меток локальных минимумов и их значений. По умолчанию False.
         output: Имя и путь для сохранения файлов. По умолчанию генерируется автоматически.
+        metric: Выбор метрики для измерения разницы между оригинальным и рескейленым клипами. Полный список доступных
+            метрик можно посмотреть в докуметнации к artyfox.Metric. По умолчанию 'msad'.
         thr: Порог для отсечки шума в области околонулевых значений абсолютной разности исходного и рескейленного
             клипов. По умолчанию 0.015.
         crop: Обрезка артефактов по краям области для расчёта среднего. По умолчанию 5.
@@ -4578,8 +4477,7 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
             mode & 1: 0 - целочисленный рескейл, 1 - дробный.
             mode & 2: 0 - стандартная обработка dx и dy, 2 - режим студийного разрешения, принимает на вход
                 целочисленное студийное разрешение и автоматически вычисляет дробные dx и dy с макс. точностью.
-            mode & 12: 0 - обратный апскейл через библиотеку descale, 4 - через artyfox, 8 - через fmtconv.
-            По умолчанию 5 (1 + 0 + 4).
+            По умолчанию 1 (1 + 0).
             
             Вторичные параметры ядер можно задавать как отдельными аргументами, так и в виде списков.
             В случае перебора по ядрам первые конвертируются в списки с одинаковыми значениями, а вторые прямо
@@ -4610,11 +4508,11 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
         clip = getnative(clip, 1443.61, 812, [3171, 61220], 'all', mark=True)
         
         Тоже самое, но через режим студийного разрешения и с автоматическим расчётом dx:
-        clip = getnative(clip, None, 818, [3171, 61220], 'all', mark=True, mode=7)
+        clip = getnative(clip, None, 818, [3171, 61220], 'all', mark=True, mode=3)
         
         Поиск "src_top" для верхнего поля кадра (для destripe):
         clip = core.std.SetFieldBased(clip, 0).std.SeparateFields(True).std.SetFieldBased(0)[::2]
-        clip = getnative(clip, 1280, 360, 2666, 'bicubic', b=0, c=0.75, src_top=[1/3, 1/6, 1/12], mode=4, mark=True)
+        clip = getnative(clip, 1280, 360, 2666, 'bicubic', b=0, c=0.75, src_top=[1/3, 1/6, 1/12], mode=0, mark=True)
     
     Предупреждение: не смотря на то, что клип представлен как последовательность и имеет те же методы,
         фактически он располагается на жёстком диске и в оперативную память кэшируется лишь его малая часть.
@@ -4633,6 +4531,7 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
     - Calculation of the average over the entire clip and output of all intermediate results
         within the general boundaries of the coordinates.
     - Fine-tuning of the graph, including the scale scale, figure size, axis alignment and style selection.
+    - Custom implementations of Resize and Descale with more precise math.
     
     Args:
         clip: Input clip (only 32-bit GRAY is supported).
@@ -4646,8 +4545,7 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
             is processed. If specified as a list, it must contain 3 values: start, end, and step. End is not included.
             Start and end can be None, in which case the start and end of the clip will be used instead.
         kernel: A string or list of strings with the names of the kernels to rescale.
-            The following kernels are supported:
-            ['bilinear', 'bicubic', 'lanczos', 'spline16', 'spline36', 'spline64', 'point']. Default is 'bilinear'.
+            Any kernels from artyfox.Resize are supported. Default is 'bilinear'.
             'all' - automatic enumeration of all popular combinations of kernels and their secondary parameters.
             Specifying additional arguments as lists is not supported in this mode, and the secondary parameters
             of the kernels will be overwritten with the values from the reset.
@@ -4670,6 +4568,8 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
         sigma: Sigma for Gaussian smoothing of the result. Default is 0.
         mark: Plot(s) of local minimum marks and their values. Default is False.
         output: Name and path for saving files. Default is generated automatically.
+        metric: Select a metric to measure the difference between the original and rescaled clips. A full list of
+            available metrics can be found in the artyfox.Metric documentation. Defaults to 'msad'.
         thr: Threshold for cutting off noise in the area of near-zero values of the absolute difference
             between the original and rescaled clips. Default is 0.015.
         crop: Cropping artifacts at the edges of the area for calculating the average. Default is 5.
@@ -4710,8 +4610,7 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
             mode & 1: 0 - integer rescale, 1 - fractional.
             mode & 2: 0 - standard dx and dy processing, 2 - studio resolution mode, accepts integer studio resolution
                 as input and automatically calculates fractional dx and dy with max. accuracy.
-            mode & 12: 0 - reverse upscale via descale library, 4 - via artyfox, 8 - via fmtconv.
-            Default is 5 (1 + 0 + 4).
+            Default is 1 (1 + 0).
 
             Secondary kernel parameters can be specified as separate arguments or as lists.
             In case of iteration over kernels, the first ones are converted into lists with the same values, and
@@ -4743,11 +4642,11 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
         clip = getnative(clip, 1443.61, 812, [3171, 61220], 'all', mark=True)
         
         The same, but through the studio resolution mode and with automatic dx calculation:
-        clip = getnative(clip, None, 818, [3171, 61220], 'all', mark=True, mode=7)
+        clip = getnative(clip, None, 818, [3171, 61220], 'all', mark=True, mode=3)
         
         Finding "src_top" for the upper frame field (for destripe):
         clip = core.std.SetFieldBased(clip, 0).std.SeparateFields(True).std.SetFieldBased(0)[::2]
-        clip = getnative(clip, 1280, 360, 2666, 'bicubic', b=0, c=0.75, src_top=[1/3, 1/6, 1/12], mode=4, mark=True)
+        clip = getnative(clip, 1280, 360, 2666, 'bicubic', b=0, c=0.75, src_top=[1/3, 1/6, 1/12], mode=0, mark=True)
     
     Warning: despite the fact that the clip is presented as a sequence and has the same methods,
         in fact it is located on the hard drive and only a small part of it is cached in RAM.
@@ -4809,9 +4708,6 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
     
     if not isinstance(mark, bool):
         raise TypeError(f'{func_name}: invalid "mark"')
-    
-    if not isinstance(thr, float) or thr < 0 or thr > 1:
-        raise TypeError(f'{func_name}: invalid "thr"')
     
     if not isinstance(crop, int) or crop not in range(min(clip.width, clip.height) // 2):
         raise TypeError(f'{func_name}: invalid "crop"')
@@ -4914,7 +4810,7 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
             clip *= len(frange)
             param = 'total_dx'
         case _:
-            raise TypeError(f'{func_name}: unsupported combination of parameters')
+            raise TypeError(f'{func_name}: unsupported combination of "dx", "dy", "kernel" and "frames"')
     
     match output:
         case None:
@@ -4924,12 +4820,13 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
         case _:
             raise TypeError(f'{func_name}: invalid "output"')
     
-    clip = core.akarin.Expr([clip, resc], f'x y - abs var! var@ {thr} > var@ 0 ?')
-    
     if crop:
         clip = core.std.Crop(clip, crop, crop, crop, crop)
+        resc = core.std.Crop(resc, crop, crop, crop, crop)
     
-    clip = core.std.PlaneStats(clip)
+    clip = core.artyfox.Metric(clip, resc, metric, thr)
+    
+    metrics = dict(relative='RelativeError', rmse='RMSE', psnr='PSNR', msad='MSAD', pcc='PCC', ssim='SSIM')
     
     result = np.zeros(clip.num_frames, dtype=np.float64)
     counter = np.full(clip.num_frames, np.False_, dtype=np.bool_)
@@ -4957,13 +4854,13 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
                 p = Path(output)
                 p.parent.mkdir(exist_ok=True)
                 with p.open('w') as file:
-                    file.write(f'{param:<{dig}} abs diff\n')
+                    file.write(f'{param:<{dig}} {metric}\n')
                     file.writelines(res)
             else:
                 raise ValueError(f'{func_name}: there is no result, check the settings')
             
             self.ax.plot(frange, result)
-            self.ax.set(yscale=yscale, xlabel=param, ylabel='absolute normalized difference')
+            self.ax.set(yscale=yscale, xlabel=param, ylabel=metrics[metric])
             if y_lim:
                 self.ax.set_ylim(*y_lim)
             self.ax.grid()
@@ -4991,7 +4888,7 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
     def get_native(n: int, f: vs.VideoFrame, clip: vs.VideoNode, frange: list[str] | np.ndarray) -> vs.VideoNode:
         
         nonlocal result, counter
-        result[n] = f.props['PlaneStatsAverage']
+        result[n] = f.props[metrics[metric]]
         counter[n] = np.True_
         
         if np.all(counter):
