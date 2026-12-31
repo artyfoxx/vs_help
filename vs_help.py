@@ -52,7 +52,6 @@ Functions:
     rescaler (float only)
     sc_detect
     getnative (float only)
-    vs_deflate (float support)
     vs_inflate (float support)
     vs_make_diff (float support)
     vs_merge_diff (float support)
@@ -391,7 +390,7 @@ def bion_dehalo(clip: vs.VideoNode, mode: int = 13, rep: bool = True, rg: bool =
                 m1 = core.std.Expr(core.artyfox.Convolution(clip, 'min/max'), expr0)
                 m2 = core.artyfox.Expand(core.artyfox.Expand(m1))
                 m2 = vs_inflate(core.std.Merge(m2, core.artyfox.Expand(m2)))
-                m3 = core.std.Expr([core.std.Merge(m2, core.artyfox.Expand(m2)), vs_deflate(m1)], expr1)
+                m3 = core.std.Expr([core.std.Merge(m2, core.artyfox.Expand(m2)), core.artyfox.Deflate(m1)], expr1)
                 m3 = vs_inflate(m3)
             case 1:
                 m1 = core.artyfox.UnsharpMask(clip, 40, 2, 0)
@@ -1868,7 +1867,7 @@ def delcomb(clip: vs.VideoNode, thr1: float = 100, thr2: float = 5, mode: int = 
         case _:
             raise ValueError(f'{func_name}: invalid "planes"')
     
-    mask = vs_deflate(vs_deflate(vs_comb_mask(clip, 7, 7, planes=0), planes=0), planes=0)
+    mask = core.artyfox.Deflate(core.artyfox.Deflate(vs_comb_mask(clip, 7, 7, planes=0), planes=0), planes=0)
     mask = core.artyfox.Inpand(mask, mode='horizontal', planes=0)
     mask = core.artyfox.Expand(core.artyfox.Binarize(core.artyfox.Expand(mask, planes=0), thr1, planes=0), planes=0)
     
@@ -3794,67 +3793,6 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
         return clip
     
     clip = core.std.FrameEval(clip, partial(get_native, clip=clip, frange=frange), prop_src=clip, clip_src=clip)
-    
-    return clip
-
-@float_decorator()
-def vs_deflate(clip: vs.VideoNode, /, planes: int | list[int] | None = None, thr: int | None = None) -> vs.VideoNode:
-    """[RU] Нечто среднее между mt_deflate и std.Deflate.
-    
-    Заменяет каждый пиксель средним значением восьми пикселей в его окрестности 3x3,
-    но только если это среднее значение меньше значения центрального пикселя.
-    
-    Args:
-        clip: Клип для обработки.
-        planes: Плоскость(и) для обработки. По умолчанию None (все).
-        thr: Порог изменения пикселя в 8-битной нотации. По умолчанию None (не используется).
-    
-    ---
-    
-    [EN] A cross between mt_deflate and std.Deflate.
-    
-    Replaces each pixel with the average of the eight pixels in its 3x3 neighborhood,
-    but only if that average is less than the center pixel.
-    
-    Args:
-        clip: Clip to process.
-        planes: The plane(s) to process. Defaults to None (all).
-        thr: Pixel change threshold in 8-bit notation. Defaults to None (not used).
-    """
-    func_name = 'vs_deflate'
-    
-    if not isinstance(clip, vs.VideoNode):
-        raise TypeError(f'{func_name}: clip must be a VideoNode, not {type(clip)}')
-    
-    if clip.format.color_family not in (vs.YUV, vs.GRAY):
-        raise TypeError(f'{func_name}: unsupported color family')
-    
-    num_p = clip.format.num_planes
-    
-    match planes:
-        case None:
-            planes = list(range(num_p))
-        case int() if planes in range(num_p):
-            planes = [planes]
-        case [int(), *_] if len(set(planes)) == len(planes) and set(planes) <= set(range(num_p)):
-            pass
-        case _:
-            raise ValueError(f'{func_name}: invalid "planes"')
-    
-    match thr:
-        case None:
-            pass
-        case int() if 0 < thr <= 255:
-            thr *= 1 << clip.format.bits_per_sample - 8 if clip.format.sample_type == vs.INTEGER else 1 / 255
-        case _:
-            raise ValueError(f'{func_name}: invalid "thr"')
-    
-    expr = 'x[-1,-1] x[0,-1] + x[1,-1] + x[-1,0] + x[1,0] + x[-1,1] + x[0,1] + x[1,1] + 8 / x min'
-    
-    if thr:
-        expr = f'{expr} x {thr} - max'
-    
-    clip = core.akarin.Expr(clip, [expr if i in planes else '' for i in range(num_p)])
     
     return clip
 
