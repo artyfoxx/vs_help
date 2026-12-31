@@ -52,8 +52,6 @@ Functions:
     rescaler (float only)
     sc_detect
     getnative (float only)
-    chroma_up (float support)
-    chroma_down (float support)
 """
 
 import re
@@ -2047,10 +2045,10 @@ def sbr(clip: vs.VideoNode, planes: int | list[int] | None = None) -> vs.VideoNo
     rg11_d = core.artyfox.MakeDiff(clip, rg11, planes=planes)
     rg11_dd = core.artyfox.Convolution(rg11_d, [1, 2, 1, 2, 4, 2, 1, 2, 1], planes=planes)
     rg11_dd = core.artyfox.MakeDiff(rg11_d, rg11_dd, planes=planes)
-    rg11_dd = core.std.Expr([chroma_up(rg11_dd, planes), chroma_up(rg11_d, planes)],
+    rg11_dd = core.std.Expr([rg11_dd, rg11_d],
                             [expr if i in planes else '' for i in range(num_p)])
     
-    clip = core.artyfox.MakeDiff(clip, chroma_down(rg11_dd, planes), planes=planes)
+    clip = core.artyfox.MakeDiff(clip, rg11_dd, planes=planes)
     
     return clip
 
@@ -2083,10 +2081,10 @@ def sbr_v(clip: vs.VideoNode, planes: int | list[int] | None = None) -> vs.Video
     rg11_d = core.artyfox.MakeDiff(clip, rg11, planes=planes)
     rg11_dd = core.artyfox.Convolution(rg11_d, [1, 2, 1], mode='vertical', planes=planes)
     rg11_dd = core.artyfox.MakeDiff(rg11_d, rg11_dd, planes=planes)
-    rg11_dd = core.std.Expr([chroma_up(rg11_dd, planes), chroma_up(rg11_d, planes)],
+    rg11_dd = core.std.Expr([rg11_dd, rg11_d],
                             [expr if i in planes else '' for i in range(num_p)])
     
-    clip = core.artyfox.MakeDiff(clip, chroma_down(rg11_dd, planes), planes=planes)
+    clip = core.artyfox.MakeDiff(clip, rg11_dd, planes=planes)
     
     return clip
 
@@ -2238,10 +2236,10 @@ def min_blur(clip: vs.VideoNode, r: int = 1, planes: int | list[int] | None = No
         case _:
             raise ValueError(f'{func_name}: Please use 1...3 "r" value')
     
-    d_d = core.std.Expr([chroma_up(rg11_d, planes), chroma_up(rg4_d, planes)],
+    d_d = core.std.Expr([rg11_d, rg4_d],
                         [expr if i in planes else '' for i in range(num_p)])
     
-    clip = core.artyfox.MakeDiff(clip, chroma_down(d_d, planes), planes=planes)
+    clip = core.artyfox.MakeDiff(clip, d_d, planes=planes)
     
     return clip
 
@@ -3789,81 +3787,5 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
         return clip
     
     clip = core.std.FrameEval(clip, partial(get_native, clip=clip, frange=frange), prop_src=clip, clip_src=clip)
-    
-    return clip
-
-def chroma_up(clip: vs.VideoNode, planes: int | list[int] | None = None) -> vs.VideoNode:
-    """[RU] Функция-обёртка для добавления поддержки float sample type.
-    
-    Выравнивает float-плоскости в 0...1. Также обрезает значения, которые выходят за пределы 0...1.
-    
-    ---
-    
-    [EN] Wrapper function for adding float sample type support.
-    
-    Aligns float planes to 0...1. Also truncates values that are outside 0...1.
-    """
-    func_name = 'chroma_up'
-    
-    if not isinstance(clip, vs.VideoNode):
-        raise TypeError(f'{func_name} the clip must be of the VideoNode type')
-    
-    if clip.format.color_family not in {vs.YUV, vs.GRAY}:
-        raise TypeError(f'{func_name}: Unsupported color family')
-    
-    num_p = clip.format.num_planes
-    
-    match planes:
-        case None:
-            planes = list(range(num_p))
-        case int() if planes in range(num_p):
-            planes = [planes]
-        case [int(), *_] if len(set(planes)) == len(planes) and set(planes) <= set(range(num_p)):
-            pass
-        case _:
-            raise ValueError(f'{func_name}: invalid "planes"')
-    
-    if clip.format.sample_type == vs.FLOAT:
-        expr = ['x 1 min 0 max', 'x 0.5 + 1 min 0 max', 'x 0.5 + 1 min 0 max']
-        clip = core.std.Expr(clip, [expr[i] if i in planes else '' for i in range(num_p)])
-    
-    return clip
-
-def chroma_down(clip: vs.VideoNode, planes: int | list[int] | None = None) -> vs.VideoNode:
-    """[RU] Функция-обёртка для добавления поддержки float sample type.
-    
-    Выравнивает цветоразностные float-плоскости в -0.5...0.5.
-    Также обрезает значения, которые выходят за пределы 0...1 в яркостном канале и -0.5...0.5 в цветоразностных.
-    
-    ---
-    
-    [EN] Wrapper function for adding float sample type support.
-    
-    Aligns color difference float planes to -0.5...0.5.
-    Also trims values that go beyond 0...1 in the luminance channel and -0.5...0.5 in the color difference channels.
-    """
-    func_name = 'chroma_down'
-    
-    if not isinstance(clip, vs.VideoNode):
-        raise TypeError(f'{func_name} the clip must be of the VideoNode type')
-    
-    if clip.format.color_family not in {vs.YUV, vs.GRAY}:
-        raise TypeError(f'{func_name}: Unsupported color family')
-    
-    num_p = clip.format.num_planes
-    
-    match planes:
-        case None:
-            planes = list(range(num_p))
-        case int() if planes in range(num_p):
-            planes = [planes]
-        case [int(), *_] if len(set(planes)) == len(planes) and set(planes) <= set(range(num_p)):
-            pass
-        case _:
-            raise ValueError(f'{func_name}: invalid "planes"')
-    
-    if clip.format.sample_type == vs.FLOAT:
-        expr = ['x 1 min 0 max', 'x 0.5 - 0.5 min -0.5 max', 'x 0.5 - 0.5 min -0.5 max']
-        clip = core.std.Expr(clip, [expr[i] if i in planes else '' for i in range(num_p)])
     
     return clip
