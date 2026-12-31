@@ -803,12 +803,11 @@ def tp7_deband_mask(clip: vs.VideoNode, thr: float | list[float] = 8, scale: flo
     if clip.format.sample_type != vs.INTEGER:
         raise TypeError(f'{func_name}: floating point sample type is not supported')
     
-    clip = core.std.SetFieldBased(clip, 0)
-    
+    chromaloc = clip.get_frame(0).props.get('_ChromaLocation')
     space = clip.format.color_family
-
+    
     if mt_prewitt:
-        clip = core.artyfox.Convolution(clip, 'prewitt')
+        clip = clip.artyfox.Convolution(mode='prewitt')
         if scale != 1:
             clip = core.std.Expr(clip, f'x {scale} *')
     else:
@@ -817,7 +816,7 @@ def tp7_deband_mask(clip: vs.VideoNode, thr: float | list[float] = 8, scale: flo
     clip = core.artyfox.Binarize(clip, thr)
     
     if rg:
-        clip = core.artyfox.RemoveGrain(core.artyfox.RemoveGrain(clip, 3), 4)
+        clip = clip.artyfox.RemoveGrain(3).artyfox.RemoveGrain(4)
     
     if space == vs.YUV:
         format_id = clip.format.id
@@ -830,7 +829,16 @@ def tp7_deband_mask(clip: vs.VideoNode, thr: float | list[float] = 8, scale: flo
         clip = core.std.Expr(clips[1:], 'x y max')
         
         if sub_w or sub_h:
-            clip = core.artyfox.Resize(clip, w, h, kernel='spline144', gamma=vs.TRANSFER_LINEAR)
+            src_left = 0.0
+            src_top = 0.0
+            if chromaloc in {0, 2, 4}:
+                src_left = (((1 << sub_w) - 1) / 2) / (1 << sub_w)
+            if chromaloc in {2, 3}:
+                src_top = (((1 << sub_h) - 1) / 2) / (1 << sub_h)
+            elif chromaloc in {4, 5}:
+                src_top = -(((1 << sub_h) - 1) / 2) / (1 << sub_h)
+            
+            clip = core.artyfox.Resize(clip, w, h, src_left, src_top, kernel='spline144', gamma=vs.TRANSFER_LINEAR)
         
         clip = core.std.Expr([clip, clips[0]], 'x y max')
     elif space == vs.GRAY:
@@ -844,7 +852,7 @@ def tp7_deband_mask(clip: vs.VideoNode, thr: float | list[float] = 8, scale: flo
     clip = after_mask(clip, **after_args)
     
     if space == vs.YUV:
-        clip = core.resize.Point(clip, format=format_id)
+        clip = core.artyfox.Convert(clip, format=format_id)
     
     return clip
 
