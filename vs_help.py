@@ -43,7 +43,6 @@ Functions:
     diff_transfer
     shift_clip (float support)
     ovr_comparator
-    vs_repair (float support)
     vs_temporal_repair (float support)
     vs_clense (float support)
     vs_backward_clense (float support)
@@ -431,7 +430,7 @@ def bion_dehalo(clip: vs.VideoNode, mode: int = 13, rep: bool = True, rg: bool =
     blurr = core.artyfox.RemoveGrain(core.artyfox.RemoveGrain(min_blur(clip, 1), 11), 11)
     
     if rg:
-        dh1 = core.std.MaskedMerge(vs_repair(clip, core.artyfox.RemoveGrain(clip, 21), 1), blurr, mask)
+        dh1 = core.std.MaskedMerge(core.artyfox.Repair(clip, core.artyfox.RemoveGrain(clip, 21), 1), blurr, mask)
     else:
         dh1 = core.std.MaskedMerge(clip, blurr, mask)
     
@@ -441,7 +440,7 @@ def bion_dehalo(clip: vs.VideoNode, mode: int = 13, rep: bool = True, rg: bool =
     d_d  = core.std.Expr([dh1_d, med2_d], expr3)
     dh2 = vs_merge_diff(dh1, d_d)
     
-    clip = vs_clamp(clip, vs_repair(clip, dh2, mode) if rep else dh2, clip, 0, 20)
+    clip = vs_clamp(clip, core.artyfox.Repair(clip, dh2, mode) if rep else dh2, clip, 0, 20)
     
     if space == vs.YUV:
         clip = core.std.ShufflePlanes([clip, orig], list(range(orig.format.num_planes)), space)
@@ -671,7 +670,7 @@ def daa(clip: vs.VideoNode, weight: float = 0.5, planes: int | list[int] | None 
     shrp_d = vs_make_diff(
         dbl, core.artyfox.RemoveGrain(dbl, [mode if i in planes else 0 for i in range(num_p)]), planes=planes
         )
-    d_d = vs_repair(shrp_d, dbl_d, [13 if i in planes else 0 for i in range(num_p)])
+    d_d = core.artyfox.Repair(shrp_d, dbl_d, [13 if i in planes else 0 for i in range(num_p)])
     clip = vs_merge_diff(dbl, d_d, planes=planes)
     
     if len(planes) != num_p:
@@ -720,7 +719,7 @@ def nnedi3aas(clip: vs.VideoNode, rg: int = 20, rep: int = 13, clamp: int = 0, p
         shrp_d = vs_make_diff(dbl, core.artyfox.RemoveGrain(dbl, [rg if i in planes else 0 for i in range(num_p)]),
                               planes=planes)
     
-    d_d = vs_repair(shrp_d, dbl_d, [rep if i in planes else 0 for i in range(num_p)])
+    d_d = core.artyfox.Repair(shrp_d, dbl_d, [rep if i in planes else 0 for i in range(num_p)])
     clip = vs_merge_diff(dbl, d_d, planes=planes)
     
     if len(planes) != num_p:
@@ -874,7 +873,7 @@ def dehalo_alpha(clip: vs.VideoNode, rx: float = 2.0, ry: float = 2.0, darkstr: 
     lets = core.std.MaskedMerge(halos, clip, so)
     
     if ss == 1.0:
-        remove = vs_repair(clip, lets, 1)
+        remove = core.artyfox.Repair(clip, lets, 1)
     else:
         x = m4(w * ss)
         y = m4(h * ss)
@@ -939,7 +938,7 @@ def fine_dehalo(clip: vs.VideoNode, rx: float = 2, ry: float | None = None, thmi
         half = 128 * factor
         
         bb = core.artyfox.RemoveGrain(dehaloed, 11)
-        bb2 = vs_repair(bb, vs_repair(bb, vs_median_blur(bb, 2), 1), 1)
+        bb2 = core.artyfox.Repair(bb, core.artyfox.Repair(bb, vs_median_blur(bb, 2), 1), 1)
         xd = vs_make_diff(bb, bb2).std.Expr(f'x {half} - 2.49 * {contra} * {half} +')
         xdd = core.std.Expr([xd, vs_make_diff(clip, dehaloed)],
                             f'x {half} - y {half} - * 0 < {half} x {half} - abs y {half} - abs < x y ? ?')
@@ -2659,189 +2658,6 @@ def ovr_comparator(ovr_d: str, ovr_c: str, num_f: int) -> list[list[int]]:
                 raise ValueError(f'{func_name}: undefined behavior in frame {i}')
     
     return result
-
-@float_decorator(num_clips=2)
-def vs_repair(clip: vs.VideoNode, refclip: vs.VideoNode, /, mode: int | list[int] = 2,
-              edges: bool = False) -> vs.VideoNode:
-    """Implementation of RgTools.Repair with clip edge processing.
-    
-    Supported modes: -1...28
-    
-    By default, the reference Repair is imitated, no edge processing is done (edges=False).
-    """
-    func_name = 'vs_repair'
-    
-    if not all(isinstance(i, vs.VideoNode) for i in (clip, refclip)):
-        raise TypeError(f'{func_name} both clips must be of the vs.VideoNode type')
-    
-    if clip.format.name != refclip.format.name:
-        raise ValueError(f'{func_name}: The clip formats do not match')
-    
-    if clip.num_frames != refclip.num_frames:
-        raise ValueError(f'{func_name}: The numbers of frames in the clips do not match')
-    
-    if clip.format.color_family not in {vs.YUV, vs.GRAY}:
-        raise TypeError(f'{func_name}: Unsupported color family')
-    
-    num_p = clip.format.num_planes
-    
-    full = (1 << clip.format.bits_per_sample) - 1 if clip.format.sample_type == vs.INTEGER else 1
-    
-    match mode:
-        case int() if 0 <= mode <= 28:
-            mode = [mode]
-        case list() if 0 < len(mode) <= num_p and all(isinstance(i, int) and 0 <= i <= 28 for i in mode):
-            pass
-        case _:
-            raise ValueError(f'{func_name}: invalid "mode"')
-    
-    if not isinstance(edges, bool):
-        raise TypeError(f'{func_name}: invalid "edges"')
-    
-    expr = [
-        # mode 0
-        '',
-        # mode 1
-        'x y[-1,-1] y[0,-1] min y[1,-1] y[-1,0] min min y[1,0] y[-1,1] min y[0,1] y[1,1] min min min y min y[-1,-1] '
-        'y[0,-1] max y[1,-1] y[-1,0] max max y[1,0] y[-1,1] max y[0,1] y[1,1] max max max y max clamp',
-        # mode 2
-        'x y[-1,-1] y[0,-1] y[1,-1] y[-1,0] y y[1,0] y[-1,1] y[0,1] y[1,1] sort9 drop swap7 drop6 clamp',
-        # mode 3
-        'x y[-1,-1] y[0,-1] y[1,-1] y[-1,0] y y[1,0] y[-1,1] y[0,1] y[1,1] sort9 drop2 swap6 drop4 swap drop clamp',
-        # mode 4
-        'x y[-1,-1] y[0,-1] y[1,-1] y[-1,0] y y[1,0] y[-1,1] y[0,1] y[1,1] sort9 drop3 swap5 drop2 swap2 drop2 clamp',
-        # mode 5
-        'y[-1,-1] y[1,1] max y max mal1! y[-1,-1] y[1,1] min y min mil1! y[0,-1] y[0,1] max y max mal2! y[0,-1] y[0,1] '
-        'min y min mil2! y[1,-1] y[-1,1] max y max mal3! y[1,-1] y[-1,1] min y min mil3! y[-1,0] y[1,0] max y max '
-        'mal4! y[-1,0] y[1,0] min y min mil4! x mil1@ mal1@ clamp c1! x mil2@ mal2@ clamp c2! x mil3@ mal3@ clamp c3! '
-        'x mil4@ mal4@ clamp c4! x c1@ - abs d1! x c2@ - abs d2! x c3@ - abs d3! x c4@ - abs d4! d1@ d2@ min d3@ min '
-        'd4@ min mind! mind@ d4@ = c4@ mind@ d2@ = c2@ mind@ d3@ = c3@ c1@ ? ? ?',
-        # mode 6
-        'y[-1,-1] y[1,1] max y max mal1! y[-1,-1] y[1,1] min y min mil1! y[0,-1] y[0,1] max y max mal2! y[0,-1] y[0,1] '
-        'min y min mil2! y[1,-1] y[-1,1] max y max mal3! y[1,-1] y[-1,1] min y min mil3! y[-1,0] y[1,0] max y max '
-        'mal4! y[-1,0] y[1,0] min y min mil4! x mil1@ mal1@ clamp c1! x mil2@ mal2@ clamp c2! x mil3@ mal3@ clamp c3! '
-        f'x mil4@ mal4@ clamp c4! x c1@ - abs 2 * mal1@ mil1@ - + {full} min d1! x c2@ - abs 2 * mal2@ mil2@ - + '
-        f'{full} min d2! x c3@ - abs 2 * mal3@ mil3@ - + {full} min d3! x c4@ - abs 2 * mal4@ mil4@ - + {full} min d4! '
-        'd1@ d2@ min d3@ min d4@ min mind! mind@ d4@ = c4@ mind@ d2@ = c2@ mind@ d3@ = c3@ c1@ ? ? ?',
-        # mode 7
-        'y[-1,-1] y[1,1] max y max mal1! y[-1,-1] y[1,1] min y min mil1! y[0,-1] y[0,1] max y max mal2! y[0,-1] y[0,1] '
-        'min y min mil2! y[1,-1] y[-1,1] max y max mal3! y[1,-1] y[-1,1] min y min mil3! y[-1,0] y[1,0] max y max '
-        'mal4! y[-1,0] y[1,0] min y min mil4! x mil1@ mal1@ clamp c1! x mil2@ mal2@ clamp c2! x mil3@ mal3@ clamp c3! '
-        f'x mil4@ mal4@ clamp c4! x c1@ - abs mal1@ mil1@ - + {full} min d1! x c2@ - abs mal2@ mil2@ - + {full} min '
-        f'd2! x c3@ - abs mal3@ mil3@ - + {full} min d3! x c4@ - abs mal4@ mil4@ - + {full} min d4! d1@ d2@ min d3@ '
-        'min d4@ min mind! mind@ d4@ = c4@ mind@ d2@ = c2@ mind@ d3@ = c3@ c1@ ? ? ?',
-        # mode 8
-        'y[-1,-1] y[1,1] max y max mal1! y[-1,-1] y[1,1] min y min mil1! y[0,-1] y[0,1] max y max mal2! y[0,-1] y[0,1] '
-        'min y min mil2! y[1,-1] y[-1,1] max y max mal3! y[1,-1] y[-1,1] min y min mil3! y[-1,0] y[1,0] max y max '
-        'mal4! y[-1,0] y[1,0] min y min mil4! x mil1@ mal1@ clamp c1! x mil2@ mal2@ clamp c2! x mil3@ mal3@ clamp c3! '
-        f'x mil4@ mal4@ clamp c4! x c1@ - abs mal1@ mil1@ - 2 * + {full} min d1! x c2@ - abs mal2@ mil2@ - 2 * + '
-        f'{full} min d2! x c3@ - abs mal3@ mil3@ - 2 * + {full} min d3! x c4@ - abs mal4@ mil4@ - 2 * + {full} min d4! '
-        'd1@ d2@ min d3@ min d4@ min mind! mind@ d4@ = c4@ mind@ d2@ = c2@ mind@ d3@ = c3@ c1@ ? ? ?',
-        # mode 9
-        'y[-1,-1] y[1,1] max y max mal1! y[-1,-1] y[1,1] min y min mil1! y[0,-1] y[0,1] max y max mal2! y[0,-1] y[0,1] '
-        'min y min mil2! y[1,-1] y[-1,1] max y max mal3! y[1,-1] y[-1,1] min y min mil3! y[-1,0] y[1,0] max y max '
-        'mal4! y[-1,0] y[1,0] min y min mil4! mal1@ mil1@ - d1! mal2@ mil2@ - d2! mal3@ mil3@ - d3! mal4@ mil4@ - d4! '
-        'd1@ d2@ min d3@ min d4@ min mind! mind@ d4@ = x mil4@ mal4@ clamp mind@ d2@ = x mil2@ mal2@ clamp mind@ d3@ = '
-        'x mil3@ mal3@ clamp x mil1@ mal1@ clamp ? ? ?',
-        # mode 10
-        'x y[-1,-1] - abs d1! x y[0,-1] - abs d2! x y[1,-1] - abs d3! x y[-1,0] - abs d4! x y[1,0] - abs d5! x y[-1,1] '
-        '- abs d6! x y[0,1] - abs d7! x y[1,1] - abs d8! x y - abs dy! d1@ d2@ min d3@ min d4@ min d5@ min d6@ min d7@ '
-        'min d8@ min dy@ min mind! mind@ d7@ = y[0,1] mind@ d8@ = y[1,1] mind@ d6@ = y[-1,1] mind@ d2@ = y[0,-1] mind@ '
-        'd3@ = y[1,-1] mind@ d1@ = y[-1,-1] mind@ d5@ = y[1,0] mind@ dy@ = y y[-1,0] ? ? ? ? ? ? ? ?',
-        # mode 11
-        'x y[-1,-1] y[0,-1] min y[1,-1] y[-1,0] min min y[1,0] y[-1,1] min y[0,1] y[1,1] min min min y min y[-1,-1] '
-        'y[0,-1] max y[1,-1] y[-1,0] max max y[1,0] y[-1,1] max y[0,1] y[1,1] max max max y max clamp',
-        # mode 12
-        'x y[-1,-1] y[0,-1] y[1,-1] y[-1,0] y[1,0] y[-1,1] y[0,1] y[1,1] sort8 drop y min swap6 drop5 y max clamp',
-        # mode 13
-        'x y[-1,-1] y[0,-1] y[1,-1] y[-1,0] y[1,0] y[-1,1] y[0,1] y[1,1] sort8 drop2 y min swap5 drop3 y max swap drop '
-        'clamp',
-        # mode 14
-        'x y[-1,-1] y[0,-1] y[1,-1] y[-1,0] y[1,0] y[-1,1] y[0,1] y[1,1] sort8 drop3 y min swap4 drop y max swap2 '
-        'drop2 clamp',
-        # mode 15
-        'y[-1,-1] y[1,1] max mal1! y[-1,-1] y[1,1] min mil1! y[0,-1] y[0,1] max mal2! y[0,-1] y[0,1] min mil2! y[1,-1] '
-        'y[-1,1] max mal3! y[1,-1] y[-1,1] min mil3! y[-1,0] y[1,0] max mal4! y[-1,0] y[1,0] min mil4! y y mil1@ mal1@ '
-        'clamp - abs d1! y y mil2@ mal2@ clamp - abs d2! y y mil3@ mal3@ clamp - abs d3! y y mil4@ mal4@ clamp - abs '
-        'd4! d1@ d2@ min d3@ min d4@ min mind! mind@ d4@ = x mil4@ y min mal4@ y max clamp mind@ d2@ = x mil2@ y min '
-        'mal2@ y max clamp mind@ d3@ = x mil3@ y min mal3@ y max clamp x mil1@ y min mal1@ y max clamp ? ? ?',
-        # mode 16
-        'y[-1,-1] y[1,1] max mal1! y[-1,-1] y[1,1] min mil1! y[0,-1] y[0,1] max mal2! y[0,-1] y[0,1] min mil2! y[1,-1] '
-        'y[-1,1] max mal3! y[1,-1] y[-1,1] min mil3! y[-1,0] y[1,0] max mal4! y[-1,0] y[1,0] min mil4! y y mil1@ mal1@ '
-        f'clamp - abs 2 * mal1@ mil1@ - + {full} min d1! y y mil2@ mal2@ clamp - abs 2 * mal2@ mil2@ - + {full} min '
-        f'd2! y y mil3@ mal3@ clamp - abs 2 * mal3@ mil3@ - + {full} min d3! y y mil4@ mal4@ clamp - abs 2 * mal4@ '
-        f'mil4@ - + {full} min d4! d1@ d2@ min d3@ min d4@ min mind! mind@ d4@ = x mil4@ y min mal4@ y max clamp mind@ '
-        'd2@ = x mil2@ y min mal2@ y max clamp mind@ d3@ = x mil3@ y min mal3@ y max clamp x mil1@ y min mal1@ y max '
-        'clamp ? ? ?',
-        # mode 17
-        'y[-1,-1] y[1,1] min y[0,-1] y[0,1] min max y[1,-1] y[-1,1] min y[-1,0] y[1,0] min max max lower! y[-1,-1] '
-        'y[1,1] max y[0,-1] y[0,1] max min y[1,-1] y[-1,1] max y[-1,0] y[1,0] max min min upper! x lower@ upper@ min y '
-        'min lower@ upper@ max y max clamp',
-        # mode 18
-        'y y[-1,-1] - abs y y[1,1] - abs max d1! y y[0,-1] - abs y y[0,1] - abs max d2! y y[1,-1] - abs y y[-1,1] - '
-        'abs max d3! y y[-1,0] - abs y y[1,0] - abs max d4! d1@ d2@ min d3@ min d4@ min mind! mind@ d4@ = x y[-1,0] '
-        'y[1,0] min y min y[-1,0] y[1,0] max y max clamp mind@ d2@ = x y[0,-1] y[0,1] min y min y[0,-1] y[0,1] max y '
-        'max clamp mind@ d3@ = x y[1,-1] y[-1,1] min y min y[1,-1] y[-1,1] max y max clamp x y[-1,-1] y[1,1] min y min '
-        'y[-1,-1] y[1,1] max y max clamp ? ? ?',
-        # mode 19
-        'y y[-1,-1] - abs y y[0,-1] - abs min y y[1,-1] - abs min y y[-1,0] - abs min y y[1,0] - abs min y y[-1,1] - '
-        f'abs min y y[0,1] - abs min y y[1,1] - abs min mind! x y mind@ - 0 max y mind@ + {full} min clamp',
-        # mode 20
-        'y y[-1,-1] - abs d1! y y[0,-1] - abs d2! y y[1,-1] - abs d3! y y[-1,0] - abs d4! y y[1,0] - abs d5! y y[-1,1] '
-        '- abs d6! y y[0,1] - abs d7! y y[1,1] - abs d8! d1@ d2@ min mind2! mind2@ d3@ min mind3! mind3@ d4@ min '
-        'mind4! mind4@ d5@ min mind5! mind5@ d6@ min mind6! mind6@ d7@ min mind7! d1@ d2@ max mind2@ d3@ clamp mind3@ '
-        'd4@ clamp mind4@ d5@ clamp mind5@ d6@ clamp mind6@ d7@ clamp mind7@ d8@ clamp maxd! x y maxd@ - 0 max y maxd@ '
-        f'+ {full} min clamp',
-        # mode 21
-        'y[-1,-1] y[1,1] max y - 0 max y y[-1,-1] y[1,1] min - 0 max max y[0,-1] y[0,1] max y - 0 max y y[0,-1] y[0,1] '
-        'min - 0 max max min y[1,-1] y[-1,1] max y - 0 max y y[1,-1] y[-1,1] min - 0 max max min y[-1,0] y[1,0] max y '
-        f'- 0 max y y[-1,0] y[1,0] min - 0 max max min minu! x y minu@ - 0 max y minu@ + {full} min clamp',
-        # mode 22
-        'x y[-1,-1] - abs x y[0,-1] - abs min x y[1,-1] - abs min x y[-1,0] - abs min x y[1,0] - abs min x y[-1,1] - '
-        f'abs min x y[0,1] - abs min x y[1,1] - abs min mind! y x mind@ - 0 max x mind@ + {full} min clamp',
-        # mode 23
-        'x y[-1,-1] - abs d1! x y[0,-1] - abs d2! x y[1,-1] - abs d3! x y[-1,0] - abs d4! x y[1,0] - abs d5! x y[-1,1] '
-        '- abs d6! x y[0,1] - abs d7! x y[1,1] - abs d8! d1@ d2@ min mind2! mind2@ d3@ min mind3! mind3@ d4@ min '
-        'mind4! mind4@ d5@ min mind5! mind5@ d6@ min mind6! mind6@ d7@ min mind7! d1@ d2@ max mind2@ d3@ clamp mind3@ '
-        'd4@ clamp mind4@ d5@ clamp mind5@ d6@ clamp mind6@ d7@ clamp mind7@ d8@ clamp maxd! y x maxd@ - 0 max x maxd@ '
-        f'+ {full} min clamp',
-        # mode 24
-        'y[-1,-1] y[1,1] max x - 0 max x y[-1,-1] y[1,1] min - 0 max max y[0,-1] y[0,1] max x - 0 max x y[0,-1] y[0,1] '
-        'min - 0 max max min y[1,-1] y[-1,1] max x - 0 max x y[1,-1] y[-1,1] min - 0 max max min y[-1,0] y[1,0] max x '
-        f'- 0 max x y[-1,0] y[1,0] min - 0 max max min minu! y x minu@ - 0 max x minu@ + {full} min clamp',
-        # mode 25
-        '',
-        # mode 26
-        'y[-1,-1] y[0,-1] min y[0,-1] y[1,-1] min max y[1,-1] y[1,0] min max y[1,0] y[1,1] min max y[0,1] y[1,1] min '
-        'y[-1,1] y[0,1] min max y[-1,0] y[-1,1] min max y[-1,-1] y[-1,0] min max max lower! y[-1,-1] y[0,-1] max '
-        'y[0,-1] y[1,-1] max min y[1,-1] y[1,0] max min y[1,0] y[1,1] max min y[0,1] y[1,1] max y[-1,1] y[0,1] max min '
-        'y[-1,0] y[-1,1] max min y[-1,-1] y[-1,0] max min min upper! x lower@ upper@ min y min lower@ upper@ max y max '
-        'clamp',
-        # mode 27
-        'y[-1,-1] y[1,1] min y[-1,-1] y[0,-1] min max y[0,1] y[1,1] min max y[0,-1] y[0,1] min max y[0,-1] y[1,-1] min '
-        'y[-1,1] y[0,1] min max y[1,-1] y[-1,1] min max y[1,-1] y[1,0] min max max y[-1,0] y[-1,1] min y[-1,0] y[1,0] '
-        'min max y[1,0] y[1,1] min max y[-1,-1] y[-1,0] min max max lower! y[-1,-1] y[1,1] max y[-1,-1] y[0,-1] max '
-        'min y[0,1] y[1,1] max min y[0,-1] y[0,1] max min y[0,-1] y[1,-1] max y[-1,1] y[0,1] max min y[1,-1] y[-1,1] '
-        'max min y[1,-1] y[1,0] max min min y[-1,0] y[-1,1] max y[-1,0] y[1,0] max min y[1,0] y[1,1] max min y[-1,-1] '
-        'y[-1,0] max min min upper! x lower@ upper@ min y min lower@ upper@ max y max clamp',
-        # mode 28
-        'y[-1,-1] y[0,-1] min y[0,-1] y[1,-1] min max y[1,-1] y[1,0] min max y[1,0] y[1,1] min max y[0,1] y[1,1] min '
-        'y[-1,1] y[0,1] min max y[-1,0] y[-1,1] min max y[-1,-1] y[-1,0] min max max y[-1,-1] y[1,1] min y[1,-1] '
-        'y[-1,1] min max y[0,-1] y[0,1] min max y[-1,0] y[1,0] min max max lower! y[-1,-1] y[0,-1] max y[0,-1] y[1,-1] '
-        'max min y[1,-1] y[1,0] max min y[1,0] y[1,1] max min y[0,1] y[1,1] max y[-1,1] y[0,1] max min y[-1,0] y[-1,1] '
-        'max min y[-1,-1] y[-1,0] max min min y[-1,-1] y[1,1] max y[1,-1] y[-1,1] max min y[0,-1] y[0,1] max min '
-        'y[-1,0] y[1,0] max min min upper! x lower@ upper@ min y min lower@ upper@ max y max clamp'
-    ]
-    
-    orig = clip
-    
-    clip = core.akarin.Expr([clip, refclip], [expr[i] for i in mode])
-    
-    if not edges:
-        expr = 'X 0 = Y 0 = X width 1 - = Y height 1 - = or or or y x ?'
-        clip = core.akarin.Expr([clip, orig], [expr if i else '' for i in mode])
-    
-    return clip
 
 @float_decorator(num_clips=2)
 def vs_temporal_repair(clip: vs.VideoNode, refclip: vs.VideoNode, /, mode: int = 0, edges: bool = False,
