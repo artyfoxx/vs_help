@@ -52,7 +52,6 @@ Functions:
     rescaler (float only)
     sc_detect
     getnative (float only)
-    vs_make_diff (float support)
     vs_merge_diff (float support)
     vs_median_blur (float support)
     chroma_up (float support)
@@ -429,9 +428,9 @@ def bion_dehalo(clip: vs.VideoNode, mode: int = 13, rep: bool = True, rg: bool =
     else:
         dh1 = core.std.MaskedMerge(clip, blurr, mask)
     
-    dh1_d = vs_make_diff(clip, dh1)
+    dh1_d = core.artyfox.MakeDiff(clip, dh1)
     tmp = sbr(dh1)
-    med2_d = vs_make_diff(tmp, vs_median_blur(tmp, 2))
+    med2_d = core.artyfox.MakeDiff(tmp, vs_median_blur(tmp, 2))
     d_d  = core.std.Expr([dh1_d, med2_d], expr3)
     dh2 = vs_merge_diff(dh1, d_d)
     
@@ -660,9 +659,9 @@ def daa(clip: vs.VideoNode, weight: float = 0.5, planes: int | list[int] | None 
     nn = core.znedi3.nnedi3(clip, field=3, planes=planes, **znedi3_args)
     dbl = core.std.Merge(nn[::2], nn[1::2], [weight if i in planes else 0 for i in range(num_p)])
     
-    dbl_d = vs_make_diff(clip, dbl, planes=planes)
+    dbl_d = core.artyfox.MakeDiff(clip, dbl, planes=planes)
     mode = 20 if clip.width > 1100 else 11
-    shrp_d = vs_make_diff(
+    shrp_d = core.artyfox.MakeDiff(
         dbl, core.artyfox.RemoveGrain(dbl, [mode if i in planes else 0 for i in range(num_p)]), planes=planes
         )
     d_d = core.artyfox.Repair(shrp_d, dbl_d, [13 if i in planes else 0 for i in range(num_p)])
@@ -703,15 +702,15 @@ def nnedi3aas(clip: vs.VideoNode, rg: int = 20, rep: int = 13, clamp: int = 0, p
     nn = core.znedi3.nnedi3(clip, field=3, planes=planes, **nnedi3_args)
     dbl = core.std.Merge(nn[::2], nn[1::2], [0.5 if i in planes else 0 for i in range(num_p)])
     
-    dbl_d = vs_make_diff(clip, dbl, planes=planes)
+    dbl_d = core.artyfox.MakeDiff(clip, dbl, planes=planes)
     
     if clamp > 0:
-        shrp_d = vs_make_diff(
+        shrp_d = core.artyfox.MakeDiff(
             dbl, vs_clamp(dbl, core.artyfox.RemoveGrain(dbl, [rg if i in planes else 0 for i in range(num_p)]),
                           dbl, 0, clamp, planes=planes), planes=planes
             )
     else:
-        shrp_d = vs_make_diff(dbl, core.artyfox.RemoveGrain(dbl, [rg if i in planes else 0 for i in range(num_p)]),
+        shrp_d = core.artyfox.MakeDiff(dbl, core.artyfox.RemoveGrain(dbl, [rg if i in planes else 0 for i in range(num_p)]),
                               planes=planes)
     
     d_d = core.artyfox.Repair(shrp_d, dbl_d, [rep if i in planes else 0 for i in range(num_p)])
@@ -939,8 +938,8 @@ def fine_dehalo(clip: vs.VideoNode, rx: float = 2, ry: float | None = None, thmi
         
         bb = core.artyfox.RemoveGrain(dehaloed, 11)
         bb2 = core.artyfox.Repair(bb, core.artyfox.Repair(bb, vs_median_blur(bb, 2), 1), 1)
-        xd = vs_make_diff(bb, bb2).std.Expr(f'x {half} - 2.49 * {contra} * {half} +')
-        xdd = core.std.Expr([xd, vs_make_diff(clip, dehaloed)],
+        xd = core.artyfox.MakeDiff(bb, bb2).std.Expr(f'x {half} - 2.49 * {contra} * {half} +')
+        xdd = core.std.Expr([xd, core.artyfox.MakeDiff(clip, dehaloed)],
                             f'x {half} - y {half} - * 0 < {half} x {half} - abs y {half} - abs < x y ? ?')
         dehaloed = vs_merge_diff(dehaloed, xdd)
     
@@ -1928,15 +1927,15 @@ def vinverse(clip: vs.VideoNode, sstr: float = 2.7, amnt: int = 255, scl: float 
         raise ValueError(f'{func_name}: invalid "amnt"')
     
     v_blur = core.artyfox.Convolution(clip, [50, 99, 50], mode='vertical', planes=planes)
-    v_blur_d = vs_make_diff(clip, v_blur, planes=planes)
+    v_blur_d = core.artyfox.MakeDiff(clip, v_blur, planes=planes)
     
     if clip2 is None:
         v_shrp = core.artyfox.Convolution(v_blur, [1, 4, 6, 4, 1], mode='vertical', planes=planes)
         v_shrp = core.std.Expr([v_blur, v_shrp], [f'x x y - {sstr} * +' if i in planes else '' for i in range(num_p)])
-        v_shrp_d = vs_make_diff(v_shrp, v_blur, planes=planes)
+        v_shrp_d = core.artyfox.MakeDiff(v_shrp, v_blur, planes=planes)
     elif (isinstance(clip2, vs.VideoNode) and clip.num_frames == clip2.num_frames
           and clip.format.name == clip2.format.name):
-        v_shrp_d = vs_make_diff(clip, clip2, planes=planes)
+        v_shrp_d = core.artyfox.MakeDiff(clip, clip2, planes=planes)
     else:
         raise TypeError(f'{func_name}: invalid "clip2"')
     
@@ -1999,11 +1998,11 @@ def vinverse2(clip: vs.VideoNode, sstr: float = 2.7, amnt: int = 255, scl: float
         raise ValueError(f'{func_name}: invalid "amnt"')
     
     v_blur = sbr_v(clip, planes=planes)
-    v_blur_d = vs_make_diff(clip, v_blur, planes=planes)
+    v_blur_d = core.artyfox.MakeDiff(clip, v_blur, planes=planes)
     
     v_shrp = core.artyfox.Convolution(v_blur, [1, 2, 1], mode='vertical', planes=planes)
     v_shrp  = core.std.Expr([v_blur, v_shrp], [f'x x y - {sstr} * +' if i in planes else '' for i in range(num_p)])
-    v_shrp_d = vs_make_diff(v_shrp, v_blur, planes=planes)
+    v_shrp_d = core.artyfox.MakeDiff(v_shrp, v_blur, planes=planes)
     
     expr = (f'x {half} - y {half} - * 0 < x {half} - abs y {half} - abs < x y ? '
             f'{half} - {scl} * {half} + x {half} - abs y {half} - abs < x y ? ?')
@@ -2047,13 +2046,13 @@ def sbr(clip: vs.VideoNode, planes: int | list[int] | None = None) -> vs.VideoNo
             raise ValueError(f'{func_name}: invalid "planes"')
     
     rg11 = core.artyfox.Convolution(clip, [1, 2, 1, 2, 4, 2, 1, 2, 1], planes=planes)
-    rg11_d = vs_make_diff(clip, rg11, planes=planes)
+    rg11_d = core.artyfox.MakeDiff(clip, rg11, planes=planes)
     rg11_dd = core.artyfox.Convolution(rg11_d, [1, 2, 1, 2, 4, 2, 1, 2, 1], planes=planes)
-    rg11_dd = vs_make_diff(rg11_d, rg11_dd, planes=planes)
+    rg11_dd = core.artyfox.MakeDiff(rg11_d, rg11_dd, planes=planes)
     rg11_dd = core.std.Expr([chroma_up(rg11_dd, planes), chroma_up(rg11_d, planes)],
                             [expr if i in planes else '' for i in range(num_p)])
     
-    clip = vs_make_diff(clip, chroma_down(rg11_dd, planes), planes=planes)
+    clip = core.artyfox.MakeDiff(clip, chroma_down(rg11_dd, planes), planes=planes)
     
     return clip
 
@@ -2083,13 +2082,13 @@ def sbr_v(clip: vs.VideoNode, planes: int | list[int] | None = None) -> vs.Video
             raise ValueError(f'{func_name}: invalid "planes"')
     
     rg11 = core.artyfox.Convolution(clip, [1, 2, 1], mode='vertical', planes=planes)
-    rg11_d = vs_make_diff(clip, rg11, planes=planes)
+    rg11_d = core.artyfox.MakeDiff(clip, rg11, planes=planes)
     rg11_dd = core.artyfox.Convolution(rg11_d, [1, 2, 1], mode='vertical', planes=planes)
-    rg11_dd = vs_make_diff(rg11_d, rg11_dd, planes=planes)
+    rg11_dd = core.artyfox.MakeDiff(rg11_d, rg11_dd, planes=planes)
     rg11_dd = core.std.Expr([chroma_up(rg11_dd, planes), chroma_up(rg11_d, planes)],
                             [expr if i in planes else '' for i in range(num_p)])
     
-    clip = vs_make_diff(clip, chroma_down(rg11_dd, planes), planes=planes)
+    clip = core.artyfox.MakeDiff(clip, chroma_down(rg11_dd, planes), planes=planes)
     
     return clip
 
@@ -2219,32 +2218,32 @@ def min_blur(clip: vs.VideoNode, r: int = 1, planes: int | list[int] | None = No
     match r:
         case 1:
             rg11_d = core.artyfox.RemoveGrain(clip, [11 if i in planes else 0 for i in range(num_p)])
-            rg11_d = vs_make_diff(clip, rg11_d, planes=planes)
+            rg11_d = core.artyfox.MakeDiff(clip, rg11_d, planes=planes)
             
             rg4_d = core.artyfox.RemoveGrain(clip, [4 if i in planes else 0 for i in range(num_p)])
-            rg4_d = vs_make_diff(clip, rg4_d, planes=planes)
+            rg4_d = core.artyfox.MakeDiff(clip, rg4_d, planes=planes)
         case 2:
             rg11_d = core.artyfox.RemoveGrain(clip, [11 if i in planes else 0 for i in range(num_p)])
             rg11_d = core.artyfox.RemoveGrain(rg11_d, [20 if i in planes else 0 for i in range(num_p)])
-            rg11_d = vs_make_diff(clip, rg11_d, planes=planes)
+            rg11_d = core.artyfox.MakeDiff(clip, rg11_d, planes=planes)
             
             rg4_d = vs_median_blur(clip, 2, planes=planes)
-            rg4_d = vs_make_diff(clip, rg4_d, planes=planes)
+            rg4_d = core.artyfox.MakeDiff(clip, rg4_d, planes=planes)
         case 3:
             rg11_d = core.artyfox.RemoveGrain(clip, [11 if i in planes else 0 for i in range(num_p)])
             rg11_d = core.artyfox.RemoveGrain(rg11_d, [20 if i in planes else 0 for i in range(num_p)])
             rg11_d = core.artyfox.RemoveGrain(rg11_d, [20 if i in planes else 0 for i in range(num_p)])
-            rg11_d = vs_make_diff(clip, rg11_d, planes=planes)
+            rg11_d = core.artyfox.MakeDiff(clip, rg11_d, planes=planes)
             
             rg4_d = vs_median_blur(clip, 3, planes=planes)
-            rg4_d = vs_make_diff(clip, rg4_d, planes=planes)
+            rg4_d = core.artyfox.MakeDiff(clip, rg4_d, planes=planes)
         case _:
             raise ValueError(f'{func_name}: Please use 1...3 "r" value')
     
     d_d = core.std.Expr([chroma_up(rg11_d, planes), chroma_up(rg4_d, planes)],
                         [expr if i in planes else '' for i in range(num_p)])
     
-    clip = vs_make_diff(clip, chroma_down(d_d, planes), planes=planes)
+    clip = core.artyfox.MakeDiff(clip, chroma_down(d_d, planes), planes=planes)
     
     return clip
 
@@ -3792,56 +3791,6 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
         return clip
     
     clip = core.std.FrameEval(clip, partial(get_native, clip=clip, frange=frange), prop_src=clip, clip_src=clip)
-    
-    return clip
-
-@float_decorator(num_clips=2)
-def vs_make_diff(clipa: vs.VideoNode, clipb: vs.VideoNode, /, planes: int | list[int] | None = None) -> vs.VideoNode:
-    """[RU] Создает разность между двумя клипами. Разность ограничена половиной диапазона в каждую сторону.
-    
-    Args:
-        clipa: Клип, из которого вычитается.
-        clipb: Клип, который вычитается.
-        planes: Плоскость(и) для обработки. По умолчанию None (все).
-    
-    ---
-    
-    [EN] Creates a difference between two clips. The difference is limited to half the range in each direction.
-    
-    Args:
-        clipa: The clip to subtract from.
-        clipb: The clip to subtract from.
-        planes: The plane(s) to process. Defaults to None (all).
-    """
-    func_name = 'vs_make_diff'
-    
-    if not all(isinstance(i, vs.VideoNode) for i in (clipa, clipb)):
-        raise TypeError(f'{func_name}: clips must be VideoNodes, not {type(clipa)} and {type(clipb)}')
-    
-    if clipa.format.name != clipb.format.name:
-        raise ValueError(f'{func_name}: The clip formats do not match')
-    
-    if clipa.num_frames != clipb.num_frames:
-        raise ValueError(f'{func_name}: The numbers of frames in the clips do not match')
-    
-    if clipa.format.color_family not in {vs.YUV, vs.GRAY}:
-        raise TypeError(f'{func_name}: unsupported color family')
-    
-    num_p = clipa.format.num_planes
-    
-    match planes:
-        case None:
-            planes = list(range(num_p))
-        case int() if planes in range(num_p):
-            planes = [planes]
-        case [int(), *_] if len(set(planes)) == len(planes) and set(planes) <= set(range(num_p)):
-            pass
-        case _:
-            raise ValueError(f'{func_name}: invalid "planes"')
-    
-    half = 1 << clipa.format.bits_per_sample - 1 if clipa.format.sample_type == vs.INTEGER else 0.5
-    
-    clip = core.std.Expr([clipa, clipb], [f'x y - {half} +' if i in planes else '' for i in range(num_p)])
     
     return clip
 
