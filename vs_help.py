@@ -562,11 +562,13 @@ def degrain_n(clip: vs.VideoNode, /, *args: dict[str, Any], tr: int = 1, full_ra
     
     return clip
 
-def destripe(clip: vs.VideoNode, dx: int | None = None, dy: int | None = None, kernel: str = 'bilinear',
+def destripe(clip: vs.VideoNode, dx: int | None = None, dy: int | None = None,
              tff: bool = True, restripe: bool = False, **descale_args: Any) -> vs.VideoNode:
-    """Simplified Destripe from YomikoR without unnecessary frills.
+    """Field-based descale.
     
-    The internal Descale functions are unloaded as usual.
+    dx and dy are specified for the entire target clip, not for individual fields.
+    tff specifies which field is processed first.
+    restripe enables reverse upscaling by fields with the same settings as descaling.
     The function values that differ for the upper and lower fields are indicated in the list.
     """
     func_name = 'destripe'
@@ -578,28 +580,29 @@ def destripe(clip: vs.VideoNode, dx: int | None = None, dy: int | None = None, k
         raise TypeError(f'{func_name}: integer sample type is not supported')
     
     w, h = clip.width, clip.height
+    sub_w, sub_h = clip.format.subsampling_w, clip.format.subsampling_h
     
-    if h % 2:
-        raise ValueError(f'{func_name}: clip height must be even')
+    if (h >> sub_h) & 1:
+        raise ValueError(f'{func_name}: input clip height must be even, including the chroma')
+    
+    if (dy >> sub_h) & 1:
+        raise ValueError(f'{func_name}: target clip height must be even, including the chroma')
     
     match dx:
         case None:
             dx = w
-        case int() if 0 < dx <= w:
+        case int() if (1 << sub_w) <= dx <= w and dx >> sub_w << sub_w == dx:
             pass
         case _:
             raise ValueError(f'{func_name}: invalid "dx"')
     
     match dy:
         case None:
-            dy = h // 2
-        case int() if 0 < dy <= h // 2:
+            dy = h
+        case int() if (1 << sub_h) <= dy <= h and dy >> sub_h << sub_h == dy:
             pass
         case _:
             raise ValueError(f'{func_name}: invalid "dy"')
-    
-    if not isinstance(kernel, str):
-        raise TypeError(f'{func_name}: invalid "kernel" type')
     
     if not isinstance(tff, bool):
         raise TypeError(f'{func_name}: invalid "tff" type')
@@ -622,15 +625,15 @@ def destripe(clip: vs.VideoNode, dx: int | None = None, dy: int | None = None, k
     clip = core.std.SetFieldBased(clip, 0).std.SeparateFields(tff).std.SetFieldBased(0)
     fields = [clip[::2], clip[1::2]]
     
-    fields[0] = core.artyfox.Descale(fields[0], dx, dy, kernel=kernel, **descale_args)
-    fields[1] = core.artyfox.Descale(fields[1], dx, dy, kernel=kernel, **second_args)
+    fields[0] = core.artyfox.Descale(fields[0], dx, dy // 2, **descale_args)
+    fields[1] = core.artyfox.Descale(fields[1], dx, dy // 2, **second_args)
     
     if restripe:
-        resize_keys = {'src_left', 'src_top', 'src_width', 'src_height', 'b', 'c', 'taps', 'confine'}
+        resize_keys = {'src_left', 'src_top', 'src_width', 'src_height', 'kernel', 'b', 'c', 'taps', 'confine'}
         descale_args = {key: value for key, value in descale_args.items() if key in resize_keys}
         second_args = {key: value for key, value in second_args.items() if key in resize_keys}
-        fields[0] = core.artyfox.Resize(fields[0], w, h // 2, kernel=kernel, gamma=vs.TRANSFER_LINEAR, **descale_args)
-        fields[1] = core.artyfox.Resize(fields[1], w, h // 2, kernel=kernel, gamma=vs.TRANSFER_LINEAR, **second_args)
+        fields[0] = core.artyfox.Resize(fields[0], w, h // 2, gamma=vs.TRANSFER_LINEAR, **descale_args)
+        fields[1] = core.artyfox.Resize(fields[1], w, h // 2, gamma=vs.TRANSFER_LINEAR, **second_args)
     
     clip = core.std.Interleave(fields)
     clip = core.std.DoubleWeave(clip, tff)[::2]
