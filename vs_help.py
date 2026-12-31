@@ -52,7 +52,6 @@ Functions:
     rescaler (float only)
     sc_detect
     getnative (float only)
-    vs_inpand (float support)
     vs_deflate (float support)
     vs_inflate (float support)
     vs_make_diff (float support)
@@ -767,7 +766,7 @@ def dehalo_mask(clip: vs.VideoNode, expand: float = 0.5, iterations: int = 2, br
         clip = core.artyfox.Expand(clip)
     
     for _ in range(iterations):
-        clip = vs_inpand(clip)
+        clip = core.artyfox.Inpand(clip)
     
     clip = core.std.Invert(clip).std.Binarize(80 * factor)
     
@@ -885,7 +884,7 @@ def dehalo_alpha(clip: vs.VideoNode, rx: float = 2.0, ry: float = 2.0, darkstr: 
             [remove, core.artyfox.Expand(lets).artyfox.Resize(x, y, kernel='bicubic', gamma=vs.TRANSFER_LINEAR)], 'x y min'
             )
         remove = core.std.Expr(
-            [remove, vs_inpand(lets).artyfox.Resize(x, y, kernel='bicubic', gamma=vs.TRANSFER_LINEAR)], 'x y max'
+            [remove, core.artyfox.Inpand(lets).artyfox.Resize(x, y, kernel='bicubic', gamma=vs.TRANSFER_LINEAR)], 'x y max'
             )
         remove = core.artyfox.Resize(remove, w, h, kernel='lanczos', taps=3, gamma=vs.TRANSFER_LINEAR)
     
@@ -1010,7 +1009,7 @@ def fine_dehalo2(clip: vs.VideoNode, hconv: list[int] | None = None, vconv: list
     
     def grow_mask(clip: vs.VideoNode, mode: str) -> vs.VideoNode:
         
-        clip = vs_inpand(core.artyfox.Expand(clip, mode=mode), mode=mode)
+        clip = core.artyfox.Inpand(core.artyfox.Expand(clip, mode=mode), mode=mode)
         mask_1 = core.artyfox.Expand(clip, mode=mode)
         mask_2 = core.artyfox.Expand(core.artyfox.Expand(mask_1, mode=mode), mode=mode)
         clip = core.std.Expr([mask_2, mask_1], 'x y -')
@@ -1870,7 +1869,7 @@ def delcomb(clip: vs.VideoNode, thr1: float = 100, thr2: float = 5, mode: int = 
             raise ValueError(f'{func_name}: invalid "planes"')
     
     mask = vs_deflate(vs_deflate(vs_comb_mask(clip, 7, 7, planes=0), planes=0), planes=0)
-    mask = vs_inpand(mask, mode='horizontal', planes=0)
+    mask = core.artyfox.Inpand(mask, mode='horizontal', planes=0)
     mask = core.artyfox.Expand(core.artyfox.Binarize(core.artyfox.Expand(mask, planes=0), thr1, planes=0), planes=0)
     
     match mode:
@@ -2354,7 +2353,7 @@ def vs_inpand_multi(clip: vs.VideoNode, planes: int | list[int] | None = None, t
         mode_m = False
     
     if mode_m:
-        clip = vs_inpand(clip, planes=planes, thr=thr, mode=mode_m)
+        clip = core.artyfox.Inpand(clip, planes=planes, thr=thr, mode=mode_m)
         clip = vs_inpand_multi(clip, planes=planes, thr=thr, mode=mode, sw=sw - 1, sh=sh - 1)
     
     return clip
@@ -3795,92 +3794,6 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
         return clip
     
     clip = core.std.FrameEval(clip, partial(get_native, clip=clip, frange=frange), prop_src=clip, clip_src=clip)
-    
-    return clip
-
-@float_decorator(chroma_align=False)
-def vs_inpand(clip: vs.VideoNode, /, planes: int | list[int] | None = None, thr: int | None = None,
-              mode: str | list[int] = 'square') -> vs.VideoNode:
-    """[RU] Нечто среднее между mt_inpand и std.Minimum. Минимизирует значения пикселей на основе параметра mode.
-    
-    Args:
-        clip: Клип для обработки.
-        planes: Плоскость(и) для обработки. По умолчанию None (все).
-        thr: Порог минимизации в 8-битной нотации. По умолчанию None (не используется).
-        mode: Режим минимизации. По умолчанию 'square'.
-            'square' - минимизирует значение пикселя на основе соседей 3x3.
-            'horizontal' - минимизирует значение пикселя на основе соседей 3x1.
-            'vertical' - минимизирует значение пикселя на основе соседей 1x3.
-            'both' - минимизирует значение пикселя на основе вертикальных и горизонтальных соседей (крест).
-            list[int] - список из 9 значений, представляющих собой развёрнутую матрицу 3x3.
-                0 - пропуск пикселя, 1 - пиксель учитывается в минимизирует. Другие значения не используются.
-    
-    ---
-    
-    [EN] Something between mt_inpand and std.Minimum. Minimizes pixel values based on the mode parameter.
-    
-    Args:
-        clip: Clip to process.
-        planes: The plane(s) to process. Defaults to None (all).
-        thr: Minimization threshold in 8-bit notation. Defaults to None (not used).
-        mode: Minimization mode. Defaults to 'square'.
-            'square' - minimizes pixel value based on 3x3 neighbors.
-            'horizontal' - minimizes pixel value based on 3x1 neighbors.
-            'vertical' - minimizes pixel value based on 1x3 neighbors.
-            'both' - minimizes pixel value based on vertical and horizontal neighbors (cross).
-            list[int] - list of 9 values representing an unfolded 3x3 matrix.
-                0 - skip pixel, 1 - pixel is taken into account in minimize. Other values are not used.
-    """
-    func_name = 'vs_inpand'
-    
-    if not isinstance(clip, vs.VideoNode):
-        raise TypeError(f'{func_name}: clip must be a VideoNode, not {type(clip)}')
-    
-    if clip.format.color_family not in (vs.YUV, vs.GRAY):
-        raise TypeError(f'{func_name}: unsupported color family')
-    
-    num_p = clip.format.num_planes
-    
-    match planes:
-        case None:
-            planes = list(range(num_p))
-        case int() if planes in range(num_p):
-            planes = [planes]
-        case [int(), *_] if len(set(planes)) == len(planes) and set(planes) <= set(range(num_p)):
-            pass
-        case _:
-            raise ValueError(f'{func_name}: invalid "planes"')
-    
-    match thr:
-        case None:
-            pass
-        case int() if 0 < thr <= 255:
-            thr *= 1 << clip.format.bits_per_sample - 8 if clip.format.sample_type == vs.INTEGER else 1 / 255
-        case _:
-            raise ValueError(f'{func_name}: invalid "thr"')
-    
-    match mode:
-        case 'square':
-            mode = [1, 1, 1, 1, 1, 1, 1, 1, 1]
-        case 'horizontal':
-            mode = [0, 0, 0, 1, 1, 1, 0, 0, 0]
-        case 'vertical':
-            mode = [0, 1, 0, 0, 1, 0, 0, 1, 0]
-        case 'both':
-            mode = [0, 1, 0, 1, 1, 1, 0, 1, 0]
-        case list() if len(mode) == 9 and all(i in {0, 1} for i in mode):
-            pass
-        case _:
-            raise ValueError(f'{func_name}: invalid "mode"')
-    
-    coords = ['x[-1,-1]', 'x[0,-1]', 'x[1,-1]', 'x[-1,0]', 'x', 'x[1,0]', 'x[-1,1]', 'x[0,1]', 'x[1,1]']
-    
-    expr = f'{' '.join(coords[i] for i, j in enumerate(mode) if j)}{' min' * (sum(mode) - 1)}'
-    
-    if thr:
-        expr = f'{expr} x {thr} - max'
-    
-    clip = core.akarin.Expr(clip, [expr if i in planes else '' for i in range(num_p)])
     
     return clip
 
