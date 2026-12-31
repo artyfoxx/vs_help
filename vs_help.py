@@ -52,7 +52,6 @@ Functions:
     rescaler (float only)
     sc_detect
     getnative (float only)
-    vs_merge_diff (float support)
     vs_median_blur (float support)
     chroma_up (float support)
     chroma_down (float support)
@@ -432,7 +431,7 @@ def bion_dehalo(clip: vs.VideoNode, mode: int = 13, rep: bool = True, rg: bool =
     tmp = sbr(dh1)
     med2_d = core.artyfox.MakeDiff(tmp, vs_median_blur(tmp, 2))
     d_d  = core.std.Expr([dh1_d, med2_d], expr3)
-    dh2 = vs_merge_diff(dh1, d_d)
+    dh2 = core.artyfox.MergeDiff(dh1, d_d)
     
     clip = vs_clamp(clip, core.artyfox.Repair(clip, dh2, mode) if rep else dh2, clip, 0, 20)
     
@@ -665,7 +664,7 @@ def daa(clip: vs.VideoNode, weight: float = 0.5, planes: int | list[int] | None 
         dbl, core.artyfox.RemoveGrain(dbl, [mode if i in planes else 0 for i in range(num_p)]), planes=planes
         )
     d_d = core.artyfox.Repair(shrp_d, dbl_d, [13 if i in planes else 0 for i in range(num_p)])
-    clip = vs_merge_diff(dbl, d_d, planes=planes)
+    clip = core.artyfox.MergeDiff(dbl, d_d, planes=planes)
     
     if len(planes) != num_p:
         clip = core.std.ShufflePlanes([clip if i in planes else dbl_d for i in range(num_p)], list(range(num_p)), space)
@@ -714,7 +713,7 @@ def nnedi3aas(clip: vs.VideoNode, rg: int = 20, rep: int = 13, clamp: int = 0, p
                               planes=planes)
     
     d_d = core.artyfox.Repair(shrp_d, dbl_d, [rep if i in planes else 0 for i in range(num_p)])
-    clip = vs_merge_diff(dbl, d_d, planes=planes)
+    clip = core.artyfox.MergeDiff(dbl, d_d, planes=planes)
     
     if len(planes) != num_p:
         clip = core.std.ShufflePlanes([clip if i in planes else dbl_d for i in range(num_p)], list(range(num_p)), space)
@@ -941,7 +940,7 @@ def fine_dehalo(clip: vs.VideoNode, rx: float = 2, ry: float | None = None, thmi
         xd = core.artyfox.MakeDiff(bb, bb2).std.Expr(f'x {half} - 2.49 * {contra} * {half} +')
         xdd = core.std.Expr([xd, core.artyfox.MakeDiff(clip, dehaloed)],
                             f'x {half} - y {half} - * 0 < {half} x {half} - abs y {half} - abs < x y ? ?')
-        dehaloed = vs_merge_diff(dehaloed, xdd)
+        dehaloed = core.artyfox.MergeDiff(dehaloed, xdd)
     
     edges = core.artyfox.Convolution(clip, 'prewitt') if mt_prewitt else core.std.Prewitt(clip)
     
@@ -1943,7 +1942,7 @@ def vinverse(clip: vs.VideoNode, sstr: float = 2.7, amnt: int = 255, scl: float 
             f'{half} - {scl} * {half} + x {half} - abs y {half} - abs < x y ? ?')
     v_lim_d = core.std.Expr([v_shrp_d, v_blur_d], [expr if i in planes else '' for i in range(num_p)])
     
-    res = vs_merge_diff(v_blur if clip2 is None else clip2, v_lim_d, planes=planes)
+    res = core.artyfox.MergeDiff(v_blur if clip2 is None else clip2, v_lim_d, planes=planes)
     
     if thr:
         thr *= factor
@@ -2008,7 +2007,7 @@ def vinverse2(clip: vs.VideoNode, sstr: float = 2.7, amnt: int = 255, scl: float
             f'{half} - {scl} * {half} + x {half} - abs y {half} - abs < x y ? ?')
     v_lim_d  = core.std.Expr([v_shrp_d, v_blur_d], [expr if i in planes else '' for i in range(num_p)])
     
-    res = vs_merge_diff(v_blur, v_lim_d, planes=planes)
+    res = core.artyfox.MergeDiff(v_blur, v_lim_d, planes=planes)
     
     match amnt:
         case 255:
@@ -3791,56 +3790,6 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
         return clip
     
     clip = core.std.FrameEval(clip, partial(get_native, clip=clip, frange=frange), prop_src=clip, clip_src=clip)
-    
-    return clip
-
-@float_decorator(num_clips=2)
-def vs_merge_diff(clipa: vs.VideoNode, clipb: vs.VideoNode, /, planes: int | list[int] | None = None) -> vs.VideoNode:
-    """[RU] Объединяет клип с разностью между клипами. Изменение клипа ограничено половиной диапазона в каждую сторону.
-    
-    Args:
-        clipa: Клип, в который вносится разность.
-        clipb: Клип с разностью.
-        planes: Плоскость(и) для обработки. По умолчанию None (все).
-    
-    ---
-    
-    [EN] Combines a clip with the difference between clips. Clip change is limited to half the range in each direction.
-    
-    Args:
-        clipa: The clip to be differenced.
-        clipb: The clip with the difference.
-        planes: The plane(s) to process. Defaults to None (all).
-    """
-    func_name = 'vs_merge_diff'
-    
-    if not all(isinstance(i, vs.VideoNode) for i in (clipa, clipb)):
-        raise TypeError(f'{func_name}: clips must be VideoNodes, not {type(clipa)} and {type(clipb)}')
-    
-    if clipa.format.name != clipb.format.name:
-        raise ValueError(f'{func_name}: The clip formats do not match')
-    
-    if clipa.num_frames != clipb.num_frames:
-        raise ValueError(f'{func_name}: The numbers of frames in the clips do not match')
-    
-    if clipa.format.color_family not in {vs.YUV, vs.GRAY}:
-        raise TypeError(f'{func_name}: unsupported color family')
-    
-    num_p = clipa.format.num_planes
-    
-    match planes:
-        case None:
-            planes = list(range(num_p))
-        case int() if planes in range(num_p):
-            planes = [planes]
-        case [int(), *_] if len(set(planes)) == len(planes) and set(planes) <= set(range(num_p)):
-            pass
-        case _:
-            raise ValueError(f'{func_name}: invalid "planes"')
-    
-    half = 1 << clipa.format.bits_per_sample - 1 if clipa.format.sample_type == vs.INTEGER else 0.5
-    
-    clip = core.std.Expr([clipa, clipb], [f'x y + {half} -' if i in planes else '' for i in range(num_p)])
     
     return clip
 
