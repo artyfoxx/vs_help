@@ -52,7 +52,6 @@ Functions:
     rescaler (float only)
     sc_detect
     getnative (float only)
-    vs_expand (float support)
     vs_inpand (float support)
     vs_deflate (float support)
     vs_inflate (float support)
@@ -391,18 +390,20 @@ def bion_dehalo(clip: vs.VideoNode, mode: int = 13, rep: bool = True, rg: bool =
         match mask:
             case 0:
                 m1 = core.std.Expr(core.artyfox.Convolution(clip, 'min/max'), expr0)
-                m2 = vs_expand(vs_expand(m1))
-                m2 = vs_inflate(core.std.Merge(m2, vs_expand(m2)))
-                m3 = core.std.Expr([core.std.Merge(m2, vs_expand(m2)), vs_deflate(m1)], expr1)
+                m2 = core.artyfox.Expand(core.artyfox.Expand(m1))
+                m2 = vs_inflate(core.std.Merge(m2, core.artyfox.Expand(m2)))
+                m3 = core.std.Expr([core.std.Merge(m2, core.artyfox.Expand(m2)), vs_deflate(m1)], expr1)
                 m3 = vs_inflate(m3)
             case 1:
-                m1 = vs_inflate(vs_expand(core.std.Expr([clip, clip.artyfox.UnsharpMask(40, 2, 0)], expr2)))
-                m2 = vs_expand(vs_expand(m1))
-                m3 = vs_expand(core.artyfox.RemoveGrain(core.std.Expr([m1, m2], 'y x -'), 21))
+                m1 = core.artyfox.UnsharpMask(clip, 40, 2, 0)
+                m1 = vs_inflate(core.artyfox.Expand(core.std.Expr([clip, m1], expr2)))
+                m2 = core.artyfox.Expand(core.artyfox.Expand(m1))
+                m3 = core.artyfox.Expand(core.artyfox.RemoveGrain(core.std.Expr([m1, m2], 'y x -'), 21))
             case 2:
-                m1 = vs_inflate(vs_expand(core.std.Expr([clip, clip.artyfox.UnsharpMask(40, 2, 0, 'stack')], expr2)))
-                m2 = vs_expand(vs_expand(m1))
-                m3 = vs_expand(core.artyfox.RemoveGrain(core.std.Expr([m1, m2], 'y x -'), 21))
+                m1 = core.artyfox.UnsharpMask(clip, 40, 2, 0, 'stack')
+                m1 = vs_inflate(core.artyfox.Expand(core.std.Expr([clip, m1], expr2)))
+                m2 = core.artyfox.Expand(core.artyfox.Expand(m1))
+                m3 = core.artyfox.Expand(core.artyfox.RemoveGrain(core.std.Expr([m1, m2], 'y x -'), 21))
         
         return m3
     
@@ -502,7 +503,7 @@ def mask_detail(clip: vs.VideoNode, dx: float | None = None, dy: float | None = 
     clip = core.std.Expr(clip, f'x {cutoff / 255} < 0 x {gain} 1 x + * * 1 min 0 max ?')
     
     for _ in range(exp_n):
-        clip = vs_expand(clip)
+        clip = core.artyfox.Expand(clip)
     
     for _ in range(inf_n):
         clip = vs_inflate(clip)
@@ -759,11 +760,11 @@ def dehalo_mask(clip: vs.VideoNode, expand: float = 0.5, iterations: int = 2, br
     
     factor = 1 << clip.format.bits_per_sample - 8
     
-    clip = core.std.Expr([clip, vs_expand(vs_expand(clip))], f'y x - {shift * factor} - 128 *')
+    clip = core.std.Expr([clip, core.artyfox.Expand(core.artyfox.Expand(clip))], f'y x - {shift * factor} - 128 *')
     mask = core.tcanny.TCanny(clip, sigma=sqrt(expand * 2), mode=-1).std.Expr('x 16 *')
     
     for _ in range(iterations):
-        clip = vs_expand(clip)
+        clip = core.artyfox.Expand(clip)
     
     for _ in range(iterations):
         clip = vs_inpand(clip)
@@ -881,7 +882,7 @@ def dehalo_alpha(clip: vs.VideoNode, rx: float = 2.0, ry: float = 2.0, darkstr: 
         y = m4(h * ss)
         remove = core.artyfox.Resize(clip, x, y, kernel='lanczos', taps=3, gamma=vs.TRANSFER_LINEAR)
         remove = core.std.Expr(
-            [remove, vs_expand(lets).artyfox.Resize(x, y, kernel='bicubic', gamma=vs.TRANSFER_LINEAR)], 'x y min'
+            [remove, core.artyfox.Expand(lets).artyfox.Resize(x, y, kernel='bicubic', gamma=vs.TRANSFER_LINEAR)], 'x y min'
             )
         remove = core.std.Expr(
             [remove, vs_inpand(lets).artyfox.Resize(x, y, kernel='bicubic', gamma=vs.TRANSFER_LINEAR)], 'x y max'
@@ -1009,9 +1010,9 @@ def fine_dehalo2(clip: vs.VideoNode, hconv: list[int] | None = None, vconv: list
     
     def grow_mask(clip: vs.VideoNode, mode: str) -> vs.VideoNode:
         
-        clip = vs_inpand(vs_expand(clip, mode=mode), mode=mode)
-        mask_1 = vs_expand(clip, mode=mode)
-        mask_2 = vs_expand(vs_expand(mask_1, mode=mode), mode=mode)
+        clip = vs_inpand(core.artyfox.Expand(clip, mode=mode), mode=mode)
+        mask_1 = core.artyfox.Expand(clip, mode=mode)
+        mask_2 = core.artyfox.Expand(core.artyfox.Expand(mask_1, mode=mode), mode=mode)
         clip = core.std.Expr([mask_2, mask_1], 'x y -')
         clip = core.std.Expr(core.artyfox.RemoveGrain(clip, 12), 'x 1.8 *')
         
@@ -1837,7 +1838,7 @@ def vs_comb_mask2(clip: vs.VideoNode, cthresh: int | None = None, mthresh: int =
         mask = core.akarin.Expr([motionmask, mask], [expr if i in planes else '' for i in range(num_p)])
     
     if expand:
-        mask = vs_expand(mask, planes=planes, mode='horizontal')
+        mask = core.artyfox.Expand(mask, planes=planes, mode='horizontal')
     
     return mask
 
@@ -1870,7 +1871,7 @@ def delcomb(clip: vs.VideoNode, thr1: float = 100, thr2: float = 5, mode: int = 
     
     mask = vs_deflate(vs_deflate(vs_comb_mask(clip, 7, 7, planes=0), planes=0), planes=0)
     mask = vs_inpand(mask, mode='horizontal', planes=0)
-    mask = vs_expand(core.artyfox.Binarize(vs_expand(mask, planes=0), thr1, planes=0), planes=0)
+    mask = core.artyfox.Expand(core.artyfox.Binarize(core.artyfox.Expand(mask, planes=0), thr1, planes=0), planes=0)
     
     match mode:
         case 0:
@@ -2318,7 +2319,7 @@ def vs_expand_multi(clip: vs.VideoNode, planes: int | list[int] | None = None, t
         mode_m = False
     
     if mode_m:
-        clip = vs_expand(clip, planes=planes, thr=thr, mode=mode_m)
+        clip = core.artyfox.Expand(clip, planes=planes, thr=thr, mode=mode_m)
         clip = vs_expand_multi(clip, planes=planes, thr=thr, mode=mode, sw=sw - 1, sh=sh - 1)
     
     return clip
@@ -3794,92 +3795,6 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
         return clip
     
     clip = core.std.FrameEval(clip, partial(get_native, clip=clip, frange=frange), prop_src=clip, clip_src=clip)
-    
-    return clip
-
-@float_decorator(chroma_align=False)
-def vs_expand(clip: vs.VideoNode, /, planes: int | list[int] | None = None, thr: int | None = None,
-              mode: str | list[int] = 'square') -> vs.VideoNode:
-    """[RU] Нечто среднее между mt_expand и std.Maximum. Максимизирует значения пикселей на основе параметра mode.
-    
-    Args:
-        clip: Клип для обработки.
-        planes: Плоскость(и) для обработки. По умолчанию None (все).
-        thr: Порог максимизации в 8-битной нотации. По умолчанию None (не используется).
-        mode: Режим максимизации. По умолчанию 'square'.
-            'square' - максимизирует значение пикселя на основе соседей 3x3.
-            'horizontal' - максимизирует значение пикселя на основе соседей 3x1.
-            'vertical' - максимизирует значение пикселя на основе соседей 1x3.
-            'both' - максимизирует значение пикселя на основе вертикальных и горизонтальных соседей (крест).
-            list[int] - список из 9 значений, представляющих собой развёрнутую матрицу 3x3.
-                0 - пропуск пикселя, 1 - пиксель учитывается в максимизации. Другие значения не используются.
-    
-    ---
-    
-    [EN] Something between mt_expand and std.Maximum. Maximizes pixel values based on the mode parameter.
-    
-    Args:
-        clip: Clip to process.
-        planes: The plane(s) to process. Defaults to None (all).
-        thr: Maximization threshold in 8-bit notation. Defaults to None (not used).
-        mode: Maximization mode. Defaults to 'square'.
-            'square' - maximizes pixel value based on 3x3 neighbors.
-            'horizontal' - maximizes pixel value based on 3x1 neighbors.
-            'vertical' - maximizes pixel value based on 1x3 neighbors.
-            'both' - maximizes pixel value based on vertical and horizontal neighbors (cross).
-            list[int] - list of 9 values representing an unfolded 3x3 matrix.
-                0 - skip pixel, 1 - pixel is taken into account in maximization. Other values are not used.
-    """
-    func_name = 'vs_expand'
-    
-    if not isinstance(clip, vs.VideoNode):
-        raise TypeError(f'{func_name}: clip must be a VideoNode, not {type(clip)}')
-    
-    if clip.format.color_family not in (vs.YUV, vs.GRAY):
-        raise TypeError(f'{func_name}: unsupported color family')
-    
-    num_p = clip.format.num_planes
-    
-    match planes:
-        case None:
-            planes = list(range(num_p))
-        case int() if planes in range(num_p):
-            planes = [planes]
-        case [int(), *_] if len(set(planes)) == len(planes) and set(planes) <= set(range(num_p)):
-            pass
-        case _:
-            raise ValueError(f'{func_name}: invalid "planes"')
-    
-    match thr:
-        case None:
-            pass
-        case int() if 0 < thr <= 255:
-            thr *= 1 << clip.format.bits_per_sample - 8 if clip.format.sample_type == vs.INTEGER else 1 / 255
-        case _:
-            raise ValueError(f'{func_name}: invalid "thr"')
-    
-    match mode:
-        case 'square':
-            mode = [1, 1, 1, 1, 1, 1, 1, 1, 1]
-        case 'horizontal':
-            mode = [0, 0, 0, 1, 1, 1, 0, 0, 0]
-        case 'vertical':
-            mode = [0, 1, 0, 0, 1, 0, 0, 1, 0]
-        case 'both':
-            mode = [0, 1, 0, 1, 1, 1, 0, 1, 0]
-        case list() if len(mode) == 9 and all(i in {0, 1} for i in mode):
-            pass
-        case _:
-            raise ValueError(f'{func_name}: invalid "mode"')
-    
-    coords = ['x[-1,-1]', 'x[0,-1]', 'x[1,-1]', 'x[-1,0]', 'x', 'x[1,0]', 'x[-1,1]', 'x[0,1]', 'x[1,1]']
-    
-    expr = f'{' '.join(coords[i] for i, j in enumerate(mode) if j)}{' max' * (sum(mode) - 1)}'
-    
-    if thr:
-        expr = f'{expr} x {thr} + min'
-    
-    clip = core.akarin.Expr(clip, [expr if i in planes else '' for i in range(num_p)])
     
     return clip
 
