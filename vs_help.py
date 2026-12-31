@@ -890,10 +890,10 @@ def dehalo_alpha(clip: vs.VideoNode, rx: float = 2.0, ry: float = 2.0, darkstr: 
         y = m4(h * ss)
         remove = core.artyfox.Resize(clip, x, y, kernel='lanczos', taps=3, gamma=vs.TRANSFER_LINEAR)
         remove = core.std.Expr(
-            [remove, core.artyfox.Expand(lets).artyfox.Resize(x, y, kernel='bicubic', gamma=vs.TRANSFER_LINEAR)], 'x y min'
+            [remove, lets.artyfox.Expand().artyfox.Resize(x, y, kernel='bicubic', gamma=vs.TRANSFER_LINEAR)], 'x y min'
             )
         remove = core.std.Expr(
-            [remove, core.artyfox.Inpand(lets).artyfox.Resize(x, y, kernel='bicubic', gamma=vs.TRANSFER_LINEAR)], 'x y max'
+            [remove, lets.artyfox.Inpand().artyfox.Resize(x, y, kernel='bicubic', gamma=vs.TRANSFER_LINEAR)], 'x y max'
             )
         remove = core.artyfox.Resize(remove, w, h, kernel='lanczos', taps=3, gamma=vs.TRANSFER_LINEAR)
     
@@ -903,7 +903,7 @@ def dehalo_alpha(clip: vs.VideoNode, rx: float = 2.0, ry: float = 2.0, darkstr: 
         clip = core.std.ShufflePlanes([clip, orig], list(range(orig.format.num_planes)), space)
     
     if showmask:
-        clip = core.resize.Point(so, format=orig.format.id) if space == vs.YUV else so
+        clip = core.artyfox.Convert(so, format=orig.format.id) if space == vs.YUV else so
     
     return clip
 
@@ -962,7 +962,7 @@ def fine_dehalo(clip: vs.VideoNode, rx: float = 2, ry: float | None = None, thmi
     light = core.std.Expr(edges, f'x {thlimi} - {thlima - thlimi} / {full} *')
     shrink = vs_expand_multi(light, mode='ellipse', sw=rx_i, sh=ry_i).std.Expr('x 4 *')
     shrink = vs_inpand_multi(shrink, mode='ellipse', sw=rx_i, sh=ry_i)
-    shrink = core.artyfox.RemoveGrain(core.artyfox.RemoveGrain(shrink, 20), 20)
+    shrink = shrink.artyfox.RemoveGrain(20).artyfox.RemoveGrain(20)
     outside = core.std.Expr([large, core.std.Expr([strong, shrink], 'x y max') if excl else strong], 'x y - 2 *')
     
     if edgeproc > 0:
@@ -977,13 +977,13 @@ def fine_dehalo(clip: vs.VideoNode, rx: float = 2, ry: float | None = None, thmi
     
     if showmask:
         if showmask == 1:
-            clip = core.resize.Point(outside, format=orig.format.id) if space == vs.YUV else outside
+            clip = core.artyfox.Convert(outside, format=orig.format.id) if space == vs.YUV else outside
         elif showmask == 2:
-            clip = core.resize.Point(shrink, format=orig.format.id) if space == vs.YUV else shrink
+            clip = core.artyfox.Convert(shrink, format=orig.format.id) if space == vs.YUV else shrink
         elif showmask == 3:
-            clip = core.resize.Point(edges, format=orig.format.id) if space == vs.YUV else edges
+            clip = core.artyfox.Convert(edges, format=orig.format.id) if space == vs.YUV else edges
         elif showmask == 4:
-            clip = core.resize.Point(strong, format=orig.format.id) if space == vs.YUV else strong
+            clip = core.artyfox.Convert(strong, format=orig.format.id) if space == vs.YUV else strong
         else:
             raise ValueError(f'{func_name}: Please use 0...4 showmask value')
     
@@ -1018,9 +1018,9 @@ def fine_dehalo2(clip: vs.VideoNode, hconv: list[int] | None = None, vconv: list
     
     def grow_mask(clip: vs.VideoNode, mode: str) -> vs.VideoNode:
         
-        clip = core.artyfox.Inpand(core.artyfox.Expand(clip, mode=mode), mode=mode)
+        clip = core.artyfox.Expand(clip, mode=mode).artyfox.Inpand(mode=mode)
         mask_1 = core.artyfox.Expand(clip, mode=mode)
-        mask_2 = core.artyfox.Expand(core.artyfox.Expand(mask_1, mode=mode), mode=mode)
+        mask_2 = core.artyfox.Expand(mask_1, mode=mode).artyfox.Expand(mode=mode)
         clip = core.std.Expr([mask_2, mask_1], 'x y -')
         clip = core.std.Expr(core.artyfox.RemoveGrain(clip, 12), 'x 1.8 *')
         
@@ -1045,7 +1045,7 @@ def fine_dehalo2(clip: vs.VideoNode, hconv: list[int] | None = None, vconv: list
     if showmask:
         clip = core.std.Expr([mask_h, mask_v], 'x y max')
         if space == vs.YUV:
-            clip = core.resize.Point(clip, format=orig.format.id)
+            clip = core.artyfox.Convert(clip, format=orig.format.id)
     
     return clip
 
@@ -1319,13 +1319,13 @@ def diff_mask(first: vs.VideoNode, second: vs.VideoNode, thr: float = 8, scale: 
         clip = core.artyfox.Binarize(clip, thr)
     
     if rg:
-        clip = core.artyfox.RemoveGrain(core.artyfox.RemoveGrain(clip, 3), 4)
+        clip = clip.artyfox.RemoveGrain(3).artyfox.RemoveGrain(4)
     
     if after_args:
         clip = after_mask(clip, **after_args)
     
     if space_f == vs.YUV:
-        clip = core.resize.Point(clip, format=format_id)
+        clip = core.artyfox.Convert(clip, format=format_id)
     
     return clip
 
@@ -1416,13 +1416,13 @@ def titles_mask(clip: vs.VideoNode, thr: float = 230, rg: bool = True, **after_a
     clip = core.artyfox.Binarize(clip, thr)
     
     if rg:
-        clip = core.artyfox.RemoveGrain(core.artyfox.RemoveGrain(clip, 3), 4)
+        clip = clip.artyfox.RemoveGrain(3).artyfox.RemoveGrain(4)
     
     if after_args:
         clip = after_mask(clip, **after_args)
     
     if space == vs.YUV:
-        clip = core.resize.Point(clip, format=format_id)
+        clip = core.artyfox.Convert(clip, format=format_id)
     
     return clip
 
@@ -1877,9 +1877,9 @@ def delcomb(clip: vs.VideoNode, thr1: float = 100, thr2: float = 5, mode: int = 
         case _:
             raise ValueError(f'{func_name}: invalid "planes"')
     
-    mask = core.artyfox.Deflate(core.artyfox.Deflate(vs_comb_mask(clip, 7, 7, planes=0), planes=0), planes=0)
+    mask = vs_comb_mask(clip, 7, 7, planes=0).artyfox.Deflate(planes=0).artyfox.Deflate(planes=0)
     mask = core.artyfox.Inpand(mask, mode='horizontal', planes=0)
-    mask = core.artyfox.Expand(core.artyfox.Binarize(core.artyfox.Expand(mask, planes=0), thr1, planes=0), planes=0)
+    mask = mask.artyfox.Expand(planes=0).artyfox.Binarize(thr1, planes=0).artyfox.Expand(planes=0)
     
     match mode:
         case 0:
@@ -2044,8 +2044,12 @@ def sbr(clip: vs.VideoNode, planes: int | list[int] | None = None) -> vs.VideoNo
     
     num_p = clip.format.num_planes
     
-    half = 1 << clip.format.bits_per_sample - 1 if clip.format.sample_type == vs.INTEGER else 0.5
-    expr = f'x {half} - y {half} - * 0 < {half} x {half} - abs y {half} - abs < x y ? ?'
+    if clip.format.sample_type == vs.INTEGER:
+        half = 1 << clip.format.bits_per_sample - 1
+        expr = [f'x {half} - y {half} - * 0 < {half} x {half} - abs y {half} - abs < x y ? ?'] * 3
+    else:
+        expr = (['x 0.5 - y 0.5 - * 0 < 0.5 x 0.5 - abs y 0.5 - abs < x y ? ?'] +
+                ['x y * 0 < 0 x abs y abs < x y ? ?'] * 2)
     
     match planes:
         case None:
@@ -2061,8 +2065,7 @@ def sbr(clip: vs.VideoNode, planes: int | list[int] | None = None) -> vs.VideoNo
     rg11_d = core.artyfox.MakeDiff(clip, rg11, planes=planes)
     rg11_dd = core.artyfox.Convolution(rg11_d, [1, 2, 1, 2, 4, 2, 1, 2, 1], planes=planes)
     rg11_dd = core.artyfox.MakeDiff(rg11_d, rg11_dd, planes=planes)
-    rg11_dd = core.std.Expr([rg11_dd, rg11_d],
-                            [expr if i in planes else '' for i in range(num_p)])
+    rg11_dd = core.std.Expr([rg11_dd, rg11_d], [expr[i] if i in planes else '' for i in range(num_p)])
     
     clip = core.artyfox.MakeDiff(clip, rg11_dd, planes=planes)
     
@@ -2080,8 +2083,12 @@ def sbr_v(clip: vs.VideoNode, planes: int | list[int] | None = None) -> vs.Video
     
     num_p = clip.format.num_planes
     
-    half = 1 << clip.format.bits_per_sample - 1 if clip.format.sample_type == vs.INTEGER else 0.5
-    expr = f'x {half} - y {half} - * 0 < {half} x {half} - abs y {half} - abs < x y ? ?'
+    if clip.format.sample_type == vs.INTEGER:
+        half = 1 << clip.format.bits_per_sample - 1
+        expr = [f'x {half} - y {half} - * 0 < {half} x {half} - abs y {half} - abs < x y ? ?'] * 3
+    else:
+        expr = (['x 0.5 - y 0.5 - * 0 < 0.5 x 0.5 - abs y 0.5 - abs < x y ? ?'] +
+                ['x y * 0 < 0 x abs y abs < x y ? ?'] * 2)
     
     match planes:
         case None:
@@ -2097,8 +2104,7 @@ def sbr_v(clip: vs.VideoNode, planes: int | list[int] | None = None) -> vs.Video
     rg11_d = core.artyfox.MakeDiff(clip, rg11, planes=planes)
     rg11_dd = core.artyfox.Convolution(rg11_d, [1, 2, 1], mode='vertical', planes=planes)
     rg11_dd = core.artyfox.MakeDiff(rg11_d, rg11_dd, planes=planes)
-    rg11_dd = core.std.Expr([rg11_dd, rg11_d],
-                            [expr if i in planes else '' for i in range(num_p)])
+    rg11_dd = core.std.Expr([rg11_dd, rg11_d], [expr[i] if i in planes else '' for i in range(num_p)])
     
     clip = core.artyfox.MakeDiff(clip, rg11_dd, planes=planes)
     
@@ -2174,8 +2180,12 @@ def min_blur(clip: vs.VideoNode, r: int = 1, planes: int | list[int] | None = No
     
     num_p = clip.format.num_planes
     
-    half = 1 << clip.format.bits_per_sample - 1 if clip.format.sample_type == vs.INTEGER else 0.5
-    expr = f'x {half} - y {half} - * 0 < {half} x {half} - abs y {half} - abs < x y ? ?'
+    if clip.format.sample_type == vs.INTEGER:
+        half = 1 << clip.format.bits_per_sample - 1
+        expr = [f'x {half} - y {half} - * 0 < {half} x {half} - abs y {half} - abs < x y ? ?'] * 3
+    else:
+        expr = (['x 0.5 - y 0.5 - * 0 < 0.5 x 0.5 - abs y 0.5 - abs < x y ? ?'] +
+                ['x y * 0 < 0 x abs y abs < x y ? ?'] * 2)
     
     match planes:
         case None:
@@ -2212,8 +2222,7 @@ def min_blur(clip: vs.VideoNode, r: int = 1, planes: int | list[int] | None = No
         case _:
             raise ValueError(f'{func_name}: Please use 1...3 "r" value')
     
-    d_d = core.std.Expr([rg11_d, rg4_d],
-                        [expr if i in planes else '' for i in range(num_p)])
+    d_d = core.std.Expr([rg11_d, rg4_d], [expr[i] if i in planes else '' for i in range(num_p)])
     
     clip = core.artyfox.MakeDiff(clip, d_d, planes=planes)
     
