@@ -39,7 +39,6 @@ Functions:
     vs_expand_multi (float support)
     vs_inpand_multi (float support)
     vs_temporal_soften
-    vs_unsharp_mask (float support)
     diff_tfm
     diff_transfer
     shift_clip (float support)
@@ -402,11 +401,11 @@ def bion_dehalo(clip: vs.VideoNode, mode: int = 13, rep: bool = True, rg: bool =
                 m3 = core.std.Expr([core.std.Merge(m2, vs_expand(m2)), vs_deflate(m1)], expr1)
                 m3 = vs_inflate(m3)
             case 1:
-                m1 = vs_inflate(vs_expand(core.std.Expr([clip, vs_unsharp_mask(clip, 40, 2, 0)], expr2)))
+                m1 = vs_inflate(vs_expand(core.std.Expr([clip, clip.artyfox.UnsharpMask(40, 2, 0)], expr2)))
                 m2 = vs_expand(vs_expand(m1))
                 m3 = vs_expand(vs_remove_grain(core.std.Expr([m1, m2], 'y x -'), 21))
             case 2:
-                m1 = vs_inflate(vs_expand(core.std.Expr([clip, vs_unsharp_mask(clip, 40, 2, 0, 'gauss')], expr2)))
+                m1 = vs_inflate(vs_expand(core.std.Expr([clip, clip.artyfox.UnsharpMask(40, 2, 0, 'stack')], expr2)))
                 m2 = vs_expand(vs_expand(m1))
                 m3 = vs_expand(vs_remove_grain(core.std.Expr([m1, m2], 'y x -'), 21))
         
@@ -2433,72 +2432,6 @@ def vs_temporal_soften(clip: vs.VideoNode, radius: int | None = None, thr: int |
     
     if scenechange:
         clip = core.std.RemoveFrameProps(clip, ['_SceneChangeNext', '_SceneChangePrev'])
-    
-    return clip
-
-@float_decorator()
-def vs_unsharp_mask(clip: vs.VideoNode, /, strength: int = 64, radius: int = 3, threshold: int = 8, blur: str = 'box',
-                    roundoff: int = 0) -> vs.VideoNode:
-    """Implementation of UnsharpMask with the ability to select the blur type (box or gauss) and rounding mode.
-    
-    By default, it perfectly imitates UnsharpMask from the WarpSharp package to AviSynth.
-    """
-    func_name = 'vs_unsharp_mask'
-    
-    if not isinstance(clip, vs.VideoNode):
-        raise TypeError(f'{func_name} the clip must be of the vs.VideoNode type')
-    
-    if clip.format.color_family not in {vs.YUV, vs.GRAY}:
-        raise TypeError(f'{func_name}: Unsupported color family')
-    
-    if not isinstance(strength, int) or strength < 0:
-        raise TypeError(f'{func_name}: invalid "strength"')
-    
-    if not isinstance(radius, int) or radius < 0:
-        raise TypeError(f'{func_name}: invalid "radius"')
-    
-    if not isinstance(threshold, int) or threshold < 0:
-        raise TypeError(f'{func_name}: invalid "threshold"')
-    
-    num_p = clip.format.num_planes
-    
-    if clip.format.sample_type == vs.INTEGER:
-        threshold *= 1 << clip.format.bits_per_sample - 8
-    else:
-        threshold /= 255
-        roundoff = 3
-    
-    side = radius * 2 + 1
-    square = side ** 2
-    
-    match roundoff:
-        case 0:
-            rnd = ' trunc'
-        case 1:
-            rnd = ' 0.5 + trunc'
-        case 2:
-            rnd = ' round'
-        case 3:
-            rnd = ''
-        case _:
-            raise ValueError(f'{func_name}: invalid "roundoff"')
-    
-    match blur:
-        case 'box':
-            expr = (f'{' '.join(f'x[{j - radius},{i - radius}]' for i in range(side) for j in range(side))} '
-                    f'{'+ ' * (square - 1)}{square} /{rnd} blur! x blur@ - abs {threshold} > x blur@ - {strength} 128 '
-                    f'/ *{rnd} x + x ?')
-        case 'gauss':
-            row = [x := (x * (side - i) // i if i != 0 else 1) for i in range(side)]  # noqa: F821, F841
-            matrix = [i * j for i in row for j in row]
-            expr = (f'{' '.join(f'x[{j - radius},{i - radius}] {matrix[i * side + j]} *'
-                                for i in range(side) for j in range(side))} '
-                    f'{'+ ' * (square - 1)}{sum(matrix)} /{rnd} blur! x blur@ - abs {threshold} > x blur@ - {strength} '
-                    f'128 / *{rnd} x + x ?')
-        case _:
-            raise ValueError(f'{func_name}: invalid "blur"')
-    
-    clip = core.akarin.Expr(clip, [expr] + [''] * (num_p - 1))
     
     return clip
 
