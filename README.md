@@ -5,10 +5,10 @@ Documentation is rather fragmentary.
 Eternal beta, so there may be bugs in the code.
 # Dependencies
 ## General
-* [VapourSynth](https://www.vapoursynth.com/) >= R66
-* [Python](https://www.python.org/) >= 3.12
+* [VapourSynth](https://www.vapoursynth.com/) >= R79
+* [Python](https://www.python.org/) >= 3.14
 ## Plugins
-* [artyfox-plugin](https://github.com/artyfoxx/artyfox-plugin) >= R18
+* [artyfox-plugin](https://github.com/artyfoxx/artyfox-plugin) >= R26
 * [znedi3](https://github.com/sekrit-twc/znedi3)
 * [VapourSynth-EEDI3](https://github.com/HomeOfVapourSynthEvolution/VapourSynth-EEDI3)
 * [akarin-vapoursynth-plugin](https://github.com/Jaded-Encoding-Thaumaturgy/akarin-vapoursynth-plugin)
