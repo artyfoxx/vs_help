@@ -14,8 +14,6 @@ Eternal beta, so there may be bugs in the code.
 * [akarin-vapoursynth-plugin](https://github.com/Jaded-Encoding-Thaumaturgy/akarin-vapoursynth-plugin)
 * [vapoursynth-mvtools](https://github.com/dubhater/vapoursynth-mvtools)
 * [VapourSynth-TCanny](https://github.com/HomeOfVapourSynthEvolution/VapourSynth-TCanny)
-* [vapoursynth-frfun7](https://github.com/dubhater/vapoursynth-frfun7)
-* [vapoursynth-awarpsharp2](https://github.com/dubhater/vapoursynth-awarpsharp2)
 * [vapoursynth-tivtc](https://github.com/dubhater/vapoursynth-tivtc)
 * [numpy](https://github.com/numpy/numpy)
 * [scipy](https://github.com/scipy/scipy)
