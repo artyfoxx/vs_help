@@ -26,7 +26,6 @@ Functions:
     search_field_diffs (float support)
     vs_comb_mask
     vs_comb_mask2
-    vs_binarize
     delcomb
     vinverse
     vinverse2
@@ -800,7 +799,7 @@ def tp7_deband_mask(clip: vs.VideoNode, thr: float | list[float] = 8, scale: flo
     
     clip = vs_convolution(clip, 'prewitt', total=1 / scale) if mt_prewitt else core.std.Prewitt(clip, scale=scale)
     
-    clip = vs_binarize(clip, thr)
+    clip = core.artyfox.Binarize(clip, thr)
     
     if rg:
         clip = vs_remove_grain(vs_remove_grain(clip, 3), 4)
@@ -1303,7 +1302,7 @@ def diff_mask(first: vs.VideoNode, second: vs.VideoNode, thr: float = 8, scale: 
             raise TypeError(f'{func_name}: invalid "mt_prewitt"')
     
     if thr:
-        clip = vs_binarize(clip, thr)
+        clip = core.artyfox.Binarize(clip, thr)
     
     if rg:
         clip = vs_remove_grain(vs_remove_grain(clip, 3), 4)
@@ -1400,7 +1399,7 @@ def titles_mask(clip: vs.VideoNode, thr: float = 230, rg: bool = True, **after_a
     else:
         raise TypeError(f'{func_name}: Unsupported color family')
     
-    clip = vs_binarize(clip, thr)
+    clip = core.artyfox.Binarize(clip, thr)
     
     if rg:
         clip = vs_remove_grain(vs_remove_grain(clip, 3), 4)
@@ -1838,53 +1837,6 @@ def vs_comb_mask2(clip: vs.VideoNode, cthresh: int | None = None, mthresh: int =
     
     return mask
 
-def vs_binarize(clip: vs.VideoNode, thr: float | list[float] = 128, upper: bool = False,
-                planes: int | list[int] | None = None) -> vs.VideoNode:
-    
-    func_name = 'vs_binarize'
-    
-    if not isinstance(clip, vs.VideoNode):
-        raise TypeError(f'{func_name} the clip must be of the vs.VideoNode type')
-    
-    if clip.format.sample_type != vs.INTEGER:
-        raise TypeError(f'{func_name}: floating point sample type is not supported')
-    
-    if clip.format.color_family not in {vs.YUV, vs.GRAY}:
-        raise TypeError(f'{func_name}: Unsupported color family')
-    
-    num_p = clip.format.num_planes
-    factor = 1 << clip.format.bits_per_sample - 8
-    
-    match planes:
-        case None:
-            planes = list(range(num_p))
-        case int() if planes in range(num_p):
-            planes = [planes]
-        case [int(), *_] if len(set(planes)) == len(planes) and set(planes) <= set(range(num_p)):
-            pass
-        case _:
-            raise ValueError(f'{func_name}: invalid "planes"')
-    
-    match thr:
-        case int() | float():
-            thr = [thr] * num_p
-        case list() if thr:
-            if len(thr) < num_p:
-                thr += [thr[-1]] * (num_p - len(thr))
-            elif len(thr) > num_p:
-                raise ValueError(f'{func_name}: "thr" length must not be greater than the number of planes"')
-        case _:
-            raise ValueError(f'{func_name}: "thr" must be "float" or "list[float]"')
-    
-    if upper:
-        expr = [f'x {thr[i] * factor} > 0 {256 * factor - 1} ?' for i in range(num_p)]
-    else:
-        expr = [f'x {thr[i] * factor} > {256 * factor - 1} 0 ?' for i in range(num_p)]
-    
-    clip = core.std.Expr(clip, [expr[i] if i in planes else f'{128 * factor}' for i in range(num_p)])
-    
-    return clip
-
 def delcomb(clip: vs.VideoNode, thr1: float = 100, thr2: float = 5, mode: int = 0,
             planes: int | list[int] | None = None) -> vs.VideoNode:
     
@@ -1914,7 +1866,7 @@ def delcomb(clip: vs.VideoNode, thr1: float = 100, thr2: float = 5, mode: int = 
     
     mask = vs_deflate(vs_deflate(vs_comb_mask(clip, 7, 7, planes=0), planes=0), planes=0)
     mask = vs_inpand(mask, mode='horizontal', planes=0)
-    mask = vs_expand(vs_binarize(vs_expand(mask, planes=0), thr1, planes=0), planes=0)
+    mask = vs_expand(core.artyfox.Binarize(vs_expand(mask, planes=0), thr1, planes=0), planes=0)
     
     match mode:
         case 0:
