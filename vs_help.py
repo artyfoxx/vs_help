@@ -43,7 +43,6 @@ Functions:
     diff_transfer
     shift_clip (float support)
     ovr_comparator
-    vs_remove_grain (float support)
     vs_repair (float support)
     vs_temporal_repair (float support)
     vs_clense (float support)
@@ -403,11 +402,11 @@ def bion_dehalo(clip: vs.VideoNode, mode: int = 13, rep: bool = True, rg: bool =
             case 1:
                 m1 = vs_inflate(vs_expand(core.std.Expr([clip, clip.artyfox.UnsharpMask(40, 2, 0)], expr2)))
                 m2 = vs_expand(vs_expand(m1))
-                m3 = vs_expand(vs_remove_grain(core.std.Expr([m1, m2], 'y x -'), 21))
+                m3 = vs_expand(core.artyfox.RemoveGrain(core.std.Expr([m1, m2], 'y x -'), 21))
             case 2:
                 m1 = vs_inflate(vs_expand(core.std.Expr([clip, clip.artyfox.UnsharpMask(40, 2, 0, 'stack')], expr2)))
                 m2 = vs_expand(vs_expand(m1))
-                m3 = vs_expand(vs_remove_grain(core.std.Expr([m1, m2], 'y x -'), 21))
+                m3 = vs_expand(core.artyfox.RemoveGrain(core.std.Expr([m1, m2], 'y x -'), 21))
         
         return m3
     
@@ -429,10 +428,10 @@ def bion_dehalo(clip: vs.VideoNode, mode: int = 13, rep: bool = True, rg: bool =
         case _:
             raise ValueError(f'{func_name}: Please use 1...7 mask value')
     
-    blurr = vs_remove_grain(vs_remove_grain(min_blur(clip, 1), 11), 11)
+    blurr = core.artyfox.RemoveGrain(core.artyfox.RemoveGrain(min_blur(clip, 1), 11), 11)
     
     if rg:
-        dh1 = core.std.MaskedMerge(vs_repair(clip, vs_remove_grain(clip, 21), 1), blurr, mask)
+        dh1 = core.std.MaskedMerge(vs_repair(clip, core.artyfox.RemoveGrain(clip, 21), 1), blurr, mask)
     else:
         dh1 = core.std.MaskedMerge(clip, blurr, mask)
     
@@ -503,7 +502,7 @@ def mask_detail(clip: vs.VideoNode, dx: float | None = None, dy: float | None = 
     
     expr = 'x y - 0.5 + 0 1 clamp 16 * var! var@ 1.0 % val! var@ trunc 1 bitand 1 = 1 val@ - val@ ?'
     clip = core.akarin.Expr([clip, resc], expr)
-    clip = vs_remove_grain(clip, rg)
+    clip = core.artyfox.RemoveGrain(clip, rg)
     clip = core.std.Expr(clip, f'x {cutoff / 255} < 0 x {gain} 1 x + * * 1 min 0 max ?')
     
     for _ in range(exp_n):
@@ -513,7 +512,7 @@ def mask_detail(clip: vs.VideoNode, dx: float | None = None, dy: float | None = 
         clip = vs_inflate(clip)
     
     if blur_more:
-        clip = vs_remove_grain(clip, 12)
+        clip = core.artyfox.RemoveGrain(clip, 12)
     
     if space == vs.YUV:
         clip = core.resize.Point(clip, format=format_id)
@@ -669,7 +668,9 @@ def daa(clip: vs.VideoNode, weight: float = 0.5, planes: int | list[int] | None 
     
     dbl_d = vs_make_diff(clip, dbl, planes=planes)
     mode = 20 if clip.width > 1100 else 11
-    shrp_d = vs_make_diff(dbl, vs_remove_grain(dbl, [mode if i in planes else 0 for i in range(num_p)]), planes=planes)
+    shrp_d = vs_make_diff(
+        dbl, core.artyfox.RemoveGrain(dbl, [mode if i in planes else 0 for i in range(num_p)]), planes=planes
+        )
     d_d = vs_repair(shrp_d, dbl_d, [13 if i in planes else 0 for i in range(num_p)])
     clip = vs_merge_diff(dbl, d_d, planes=planes)
     
@@ -711,10 +712,12 @@ def nnedi3aas(clip: vs.VideoNode, rg: int = 20, rep: int = 13, clamp: int = 0, p
     dbl_d = vs_make_diff(clip, dbl, planes=planes)
     
     if clamp > 0:
-        shrp_d = vs_make_diff(dbl, vs_clamp(dbl, vs_remove_grain(dbl, [rg if i in planes else 0 for i in range(num_p)]),
-                                            dbl, 0, clamp, planes=planes), planes=planes)
+        shrp_d = vs_make_diff(
+            dbl, vs_clamp(dbl, core.artyfox.RemoveGrain(dbl, [rg if i in planes else 0 for i in range(num_p)]),
+                          dbl, 0, clamp, planes=planes), planes=planes
+            )
     else:
-        shrp_d = vs_make_diff(dbl, vs_remove_grain(dbl, [rg if i in planes else 0 for i in range(num_p)]),
+        shrp_d = vs_make_diff(dbl, core.artyfox.RemoveGrain(dbl, [rg if i in planes else 0 for i in range(num_p)]),
                               planes=planes)
     
     d_d = vs_repair(shrp_d, dbl_d, [rep if i in planes else 0 for i in range(num_p)])
@@ -774,7 +777,7 @@ def dehalo_mask(clip: vs.VideoNode, expand: float = 0.5, iterations: int = 2, br
     if brz < 255:
         clip = vs_inflate(vs_inflate(clip)).std.Binarize(brz * factor)
     
-    mask = core.std.Expr([mask, vs_remove_grain(clip, 12, edges=True)], 'x y min')
+    mask = core.std.Expr([mask, core.artyfox.RemoveGrain(clip, 12, edges=True)], 'x y min')
     
     if space == vs.YUV:
         mask = core.resize.Point(mask, format=format_id)
@@ -801,7 +804,7 @@ def tp7_deband_mask(clip: vs.VideoNode, thr: float | list[float] = 8, scale: flo
     clip = core.artyfox.Binarize(clip, thr)
     
     if rg:
-        clip = vs_remove_grain(vs_remove_grain(clip, 3), 4)
+        clip = core.artyfox.RemoveGrain(core.artyfox.RemoveGrain(clip, 3), 4)
     
     if space == vs.YUV:
         format_id = clip.format.id
@@ -935,7 +938,7 @@ def fine_dehalo(clip: vs.VideoNode, rx: float = 2, ry: float | None = None, thmi
     if contra > 0:
         half = 128 * factor
         
-        bb = vs_remove_grain(dehaloed, 11)
+        bb = core.artyfox.RemoveGrain(dehaloed, 11)
         bb2 = vs_repair(bb, vs_repair(bb, vs_median_blur(bb, 2), 1), 1)
         xd = vs_make_diff(bb, bb2).std.Expr(f'x {half} - 2.49 * {contra} * {half} +')
         xdd = core.std.Expr([xd, vs_make_diff(clip, dehaloed)],
@@ -949,13 +952,13 @@ def fine_dehalo(clip: vs.VideoNode, rx: float = 2, ry: float | None = None, thmi
     light = core.std.Expr(edges, f'x {thlimi} - {thlima - thlimi} / {full} *')
     shrink = vs_expand_multi(light, mode='ellipse', sw=rx_i, sh=ry_i).std.Expr('x 4 *')
     shrink = vs_inpand_multi(shrink, mode='ellipse', sw=rx_i, sh=ry_i)
-    shrink = vs_remove_grain(vs_remove_grain(shrink, 20), 20)
+    shrink = core.artyfox.RemoveGrain(core.artyfox.RemoveGrain(shrink, 20), 20)
     outside = core.std.Expr([large, core.std.Expr([strong, shrink], 'x y max') if excl else strong], 'x y - 2 *')
     
     if edgeproc > 0:
         outside = core.std.Expr([outside, strong], f'x y {edgeproc * 0.66} * +')
     
-    outside = core.std.Expr(vs_remove_grain(outside, 20), 'x 2 *')
+    outside = core.std.Expr(core.artyfox.RemoveGrain(outside, 20), 'x 2 *')
     
     clip = core.std.MaskedMerge(clip, dehaloed, outside)
     
@@ -1009,7 +1012,7 @@ def fine_dehalo2(clip: vs.VideoNode, hconv: list[int] | None = None, vconv: list
         mask_1 = vs_expand(clip, mode=mode)
         mask_2 = vs_expand(vs_expand(mask_1, mode=mode), mode=mode)
         clip = core.std.Expr([mask_2, mask_1], 'x y -')
-        clip = core.std.Expr(vs_remove_grain(clip, 12), 'x 1.8 *')
+        clip = core.std.Expr(core.artyfox.RemoveGrain(clip, 12), 'x 1.8 *')
         
         return clip
     
@@ -1304,7 +1307,7 @@ def diff_mask(first: vs.VideoNode, second: vs.VideoNode, thr: float = 8, scale: 
         clip = core.artyfox.Binarize(clip, thr)
     
     if rg:
-        clip = vs_remove_grain(vs_remove_grain(clip, 3), 4)
+        clip = core.artyfox.RemoveGrain(core.artyfox.RemoveGrain(clip, 3), 4)
     
     if after_args:
         clip = after_mask(clip, **after_args)
@@ -1401,7 +1404,7 @@ def titles_mask(clip: vs.VideoNode, thr: float = 230, rg: bool = True, **after_a
     clip = core.artyfox.Binarize(clip, thr)
     
     if rg:
-        clip = vs_remove_grain(vs_remove_grain(clip, 3), 4)
+        clip = core.artyfox.RemoveGrain(core.artyfox.RemoveGrain(clip, 3), 4)
     
     if after_args:
         clip = after_mask(clip, **after_args)
@@ -2215,22 +2218,22 @@ def min_blur(clip: vs.VideoNode, r: int = 1, planes: int | list[int] | None = No
     
     match r:
         case 1:
-            rg11_d = vs_remove_grain(clip, [11 if i in planes else 0 for i in range(num_p)])
+            rg11_d = core.artyfox.RemoveGrain(clip, [11 if i in planes else 0 for i in range(num_p)])
             rg11_d = vs_make_diff(clip, rg11_d, planes=planes)
             
-            rg4_d = vs_remove_grain(clip, [4 if i in planes else 0 for i in range(num_p)])
+            rg4_d = core.artyfox.RemoveGrain(clip, [4 if i in planes else 0 for i in range(num_p)])
             rg4_d = vs_make_diff(clip, rg4_d, planes=planes)
         case 2:
-            rg11_d = vs_remove_grain(clip, [11 if i in planes else 0 for i in range(num_p)])
-            rg11_d = vs_remove_grain(rg11_d, [20 if i in planes else 0 for i in range(num_p)])
+            rg11_d = core.artyfox.RemoveGrain(clip, [11 if i in planes else 0 for i in range(num_p)])
+            rg11_d = core.artyfox.RemoveGrain(rg11_d, [20 if i in planes else 0 for i in range(num_p)])
             rg11_d = vs_make_diff(clip, rg11_d, planes=planes)
             
             rg4_d = vs_median_blur(clip, 2, planes=planes)
             rg4_d = vs_make_diff(clip, rg4_d, planes=planes)
         case 3:
-            rg11_d = vs_remove_grain(clip, [11 if i in planes else 0 for i in range(num_p)])
-            rg11_d = vs_remove_grain(rg11_d, [20 if i in planes else 0 for i in range(num_p)])
-            rg11_d = vs_remove_grain(rg11_d, [20 if i in planes else 0 for i in range(num_p)])
+            rg11_d = core.artyfox.RemoveGrain(clip, [11 if i in planes else 0 for i in range(num_p)])
+            rg11_d = core.artyfox.RemoveGrain(rg11_d, [20 if i in planes else 0 for i in range(num_p)])
+            rg11_d = core.artyfox.RemoveGrain(rg11_d, [20 if i in planes else 0 for i in range(num_p)])
             rg11_d = vs_make_diff(clip, rg11_d, planes=planes)
             
             rg4_d = vs_median_blur(clip, 3, planes=planes)
@@ -2656,201 +2659,6 @@ def ovr_comparator(ovr_d: str, ovr_c: str, num_f: int) -> list[list[int]]:
                 raise ValueError(f'{func_name}: undefined behavior in frame {i}')
     
     return result
-
-@float_decorator()
-def vs_remove_grain(clip: vs.VideoNode, /, mode: int | list[int] = 2, edges: bool = False,
-                    roundoff: int = 1) -> vs.VideoNode:
-    """Implementation of RgTools.RemoveGrain with clip edge processing and bank rounding.
-    
-    Supported modes: -1...28
-    
-    By default, the reference RemoveGrain is imitated, no edge processing is done (edges=False),
-    arithmetic rounding is used (roundoff=1).
-    """
-    func_name = 'vs_remove_grain'
-    
-    if not isinstance(clip, vs.VideoNode):
-        raise TypeError(f'{func_name} the clip must be of the vs.VideoNode type')
-    
-    if clip.format.color_family not in {vs.YUV, vs.GRAY}:
-        raise TypeError(f'{func_name}: Unsupported color family')
-    
-    num_p = clip.format.num_planes
-    
-    if clip.format.sample_type == vs.INTEGER:
-        full = (1 << clip.format.bits_per_sample) - 1
-        trnc = ' trunc'
-    else:
-        full = 1
-        trnc = ''
-        roundoff = 3
-    
-    match mode:
-        case int() if 0 <= mode <= 28:
-            mode = [mode]
-        case list() if 0 < len(mode) <= num_p and all(isinstance(i, int) and 0 <= i <= 28 for i in mode):
-            pass
-        case _:
-            raise ValueError(f'{func_name}: invalid "mode"')
-    
-    if not isinstance(edges, bool):
-        raise TypeError(f'{func_name}: invalid "edges"')
-    
-    match roundoff:
-        case 0:
-            rnd = ' trunc'
-        case 1:
-            rnd = ' 0.5 + trunc'
-        case 2:
-            rnd = ' round'
-        case 3:
-            rnd = ''
-        case _:
-            raise ValueError(f'{func_name}: invalid "roundoff"')
-    
-    expr = [
-        # mode 0
-        '',
-        # mode 1
-        'x x[-1,-1] x[0,-1] min x[1,-1] x[-1,0] min min x[1,0] x[-1,1] min x[0,1] x[1,1] min min min x[-1,-1] x[0,-1] '
-        'max x[1,-1] x[-1,0] max max x[1,0] x[-1,1] max x[0,1] x[1,1] max max max clamp',
-        # mode 2
-        'x x[-1,-1] x[0,-1] x[1,-1] x[-1,0] x[1,0] x[-1,1] x[0,1] x[1,1] sort8 drop swap6 drop5 clamp',
-        # mode 3
-        'x x[-1,-1] x[0,-1] x[1,-1] x[-1,0] x[1,0] x[-1,1] x[0,1] x[1,1] sort8 drop2 swap5 drop3 swap drop clamp',
-        # mode 4
-        'x x[-1,-1] x[0,-1] x[1,-1] x[-1,0] x[1,0] x[-1,1] x[0,1] x[1,1] sort8 drop3 swap4 drop swap2 drop2 clamp',
-        # mode 5
-        'x[-1,-1] x[1,1] max mal1! x[-1,-1] x[1,1] min mil1! x[0,-1] x[0,1] max mal2! x[0,-1] x[0,1] min mil2! x[1,-1] '
-        'x[-1,1] max mal3! x[1,-1] x[-1,1] min mil3! x[-1,0] x[1,0] max mal4! x[-1,0] x[1,0] min mil4! x mil1@ mal1@ '
-        'clamp c1! x mil2@ mal2@ clamp c2! x mil3@ mal3@ clamp c3! x mil4@ mal4@ clamp c4! x c1@ - abs d1! x c2@ - abs '
-        'd2! x c3@ - abs d3! x c4@ - abs d4! d1@ d2@ min d3@ min d4@ min mind! mind@ d4@ = c4@ mind@ d2@ = c2@ mind@ '
-        'd3@ = c3@ c1@ ? ? ?',
-        # mode 6
-        'x[-1,-1] x[1,1] max mal1! x[-1,-1] x[1,1] min mil1! x[0,-1] x[0,1] max mal2! x[0,-1] x[0,1] min mil2! x[1,-1] '
-        'x[-1,1] max mal3! x[1,-1] x[-1,1] min mil3! x[-1,0] x[1,0] max mal4! x[-1,0] x[1,0] min mil4! x mil1@ mal1@ '
-        'clamp c1! x mil2@ mal2@ clamp c2! x mil3@ mal3@ clamp c3! x mil4@ mal4@ clamp c4! x c1@ - abs 2 * mal1@ mil1@ '
-        f'- + {full} min d1! x c2@ - abs 2 * mal2@ mil2@ - + {full} min d2! x c3@ - abs 2 * mal3@ mil3@ - + {full} min '
-        f'd3! x c4@ - abs 2 * mal4@ mil4@ - + {full} min d4! d1@ d2@ min d3@ min d4@ min mind! mind@ d4@ = c4@ mind@ '
-        'd2@ = c2@ mind@ d3@ = c3@ c1@ ? ? ?',
-        # mode 7
-        'x[-1,-1] x[1,1] max mal1! x[-1,-1] x[1,1] min mil1! x[0,-1] x[0,1] max mal2! x[0,-1] x[0,1] min mil2! x[1,-1] '
-        'x[-1,1] max mal3! x[1,-1] x[-1,1] min mil3! x[-1,0] x[1,0] max mal4! x[-1,0] x[1,0] min mil4! x mil1@ mal1@ '
-        'clamp c1! x mil2@ mal2@ clamp c2! x mil3@ mal3@ clamp c3! x mil4@ mal4@ clamp c4! x c1@ - abs mal1@ mil1@ - + '
-        f'{full} min d1! x c2@ - abs mal2@ mil2@ - + {full} min d2! x c3@ - abs mal3@ mil3@ - + {full} min d3! x c4@ - '
-        f'abs mal4@ mil4@ - + {full} min d4! d1@ d2@ min d3@ min d4@ min mind! mind@ d4@ = c4@ mind@ d2@ = c2@ mind@ '
-        'd3@ = c3@ c1@ ? ? ?',
-        # mode 8
-        'x[-1,-1] x[1,1] max mal1! x[-1,-1] x[1,1] min mil1! x[0,-1] x[0,1] max mal2! x[0,-1] x[0,1] min mil2! x[1,-1] '
-        'x[-1,1] max mal3! x[1,-1] x[-1,1] min mil3! x[-1,0] x[1,0] max mal4! x[-1,0] x[1,0] min mil4! x mil1@ mal1@ '
-        'clamp c1! x mil2@ mal2@ clamp c2! x mil3@ mal3@ clamp c3! x mil4@ mal4@ clamp c4! x c1@ - abs mal1@ mil1@ - 2 '
-        f'* + {full} min d1! x c2@ - abs mal2@ mil2@ - 2 * + {full} min d2! x c3@ - abs mal3@ mil3@ - 2 * + {full} min '
-        f'd3! x c4@ - abs mal4@ mil4@ - 2 * + {full} min d4! d1@ d2@ min d3@ min d4@ min mind! mind@ d4@ = c4@ mind@ '
-        'd2@ = c2@ mind@ d3@ = c3@ c1@ ? ? ?',
-        # mode 9
-        'x[-1,-1] x[1,1] max mal1! x[-1,-1] x[1,1] min mil1! x[0,-1] x[0,1] max mal2! x[0,-1] x[0,1] min mil2! x[1,-1] '
-        'x[-1,1] max mal3! x[1,-1] x[-1,1] min mil3! x[-1,0] x[1,0] max mal4! x[-1,0] x[1,0] min mil4! mal1@ mil1@ - '
-        'd1! mal2@ mil2@ - d2! mal3@ mil3@ - d3! mal4@ mil4@ - d4! d1@ d2@ min d3@ min d4@ min mind! mind@ d4@ = x '
-        'mil4@ mal4@ clamp mind@ d2@ = x mil2@ mal2@ clamp mind@ d3@ = x mil3@ mal3@ clamp x mil1@ mal1@ clamp ? ? ?',
-        # mode 10
-        'x x[-1,-1] - abs d1! x x[0,-1] - abs d2! x x[1,-1] - abs d3! x x[-1,0] - abs d4! x x[1,0] - abs d5! x x[-1,1] '
-        '- abs d6! x x[0,1] - abs d7! x x[1,1] - abs d8! d1@ d2@ min d3@ min d4@ min d5@ min d6@ min d7@ min d8@ min '
-        'mind! mind@ d7@ = x[0,1] mind@ d8@ = x[1,1] mind@ d6@ = x[-1,1] mind@ d2@ = x[0,-1] mind@ d3@ = x[1,-1] mind@ '
-        'd1@ = x[-1,-1] mind@ d5@ = x[1,0] x[-1,0] ? ? ? ? ? ? ?',
-        # mode 11
-        f'x 4 * x[0,-1] x[-1,0] + x[1,0] + x[0,1] + 2 * + x[-1,-1] + x[1,-1] + x[-1,1] + x[1,1] + 16 /{rnd}',
-        # mode 12
-        f'x 4 * x[0,-1] x[-1,0] + x[1,0] + x[0,1] + 2 * + x[-1,-1] + x[1,-1] + x[-1,1] + x[1,1] + 16 /{rnd}',
-        # mode 13
-        'x[-1,-1] x[1,1] - abs d1! x[0,-1] x[0,1] - abs d2! x[1,-1] x[-1,1] - abs d3! d1@ d2@ d3@ min min mind! Y 1 '
-        f'bitand 0 = mind@ d2@ = x[0,-1] x[0,1] + 2 /{rnd} mind@ d3@ = x[1,-1] x[-1,1] + 2 /{rnd} x[-1,-1] x[1,1] + 2 '
-        f'/{rnd} ? ? x ?',
-        # mode 14
-        'x[-1,-1] x[1,1] - abs d1! x[0,-1] x[0,1] - abs d2! x[1,-1] x[-1,1] - abs d3! d1@ d2@ d3@ min min mind! Y 1 '
-        f'bitand 1 = mind@ d2@ = x[0,-1] x[0,1] + 2 /{rnd} mind@ d3@ = x[1,-1] x[-1,1] + 2 /{rnd} x[-1,-1] x[1,1] + 2 '
-        f'/{rnd} ? ? x ?',
-        # mode 15
-        f'x[-1,-1] x[0,-1] 2 * + x[1,-1] + x[-1,1] + x[0,1] 2 * + x[1,1] + 8 /{rnd} avg! x[-1,-1] x[1,1] - abs d1! '
-        'x[0,-1] x[0,1] - abs d2! x[1,-1] x[-1,1] - abs d3! d1@ d2@ d3@ min min mind! Y 1 bitand 0 = mind@ d2@ = avg@ '
-        'x[0,-1] x[0,1] min x[0,-1] x[0,1] max clamp mind@ d3@ = avg@ x[1,-1] x[-1,1] min x[1,-1] x[-1,1] max clamp '
-        'avg@ x[-1,-1] x[1,1] min x[-1,-1] x[1,1] max clamp ? ? x ?',
-        # mode 16
-        f'x[-1,-1] x[0,-1] 2 * + x[1,-1] + x[-1,1] + x[0,1] 2 * + x[1,1] + 8 /{rnd} avg! x[-1,-1] x[1,1] - abs d1! '
-        'x[0,-1] x[0,1] - abs d2! x[1,-1] x[-1,1] - abs d3! d1@ d2@ d3@ min min mind! Y 1 bitand 1 = mind@ d2@ = avg@ '
-        'x[0,-1] x[0,1] min x[0,-1] x[0,1] max clamp mind@ d3@ = avg@ x[1,-1] x[-1,1] min x[1,-1] x[-1,1] max clamp '
-        'avg@ x[-1,-1] x[1,1] min x[-1,-1] x[1,1] max clamp ? ? x ?',
-        # mode 17
-        'x[-1,-1] x[1,1] max mal1! x[-1,-1] x[1,1] min mil1! x[0,-1] x[0,1] max mal2! x[0,-1] x[0,1] min mil2! x[1,-1] '
-        'x[-1,1] max mal3! x[1,-1] x[-1,1] min mil3! x[-1,0] x[1,0] max mal4! x[-1,0] x[1,0] min mil4! mil1@ mil2@ max '
-        'mil3@ max mil4@ max lower! mal1@ mal2@ min mal3@ min mal4@ min upper! x lower@ upper@ min lower@ upper@ max '
-        'clamp',
-        # mode 18
-        'x x[-1,-1] - abs x x[1,1] - abs max d1! x x[0,-1] - abs x x[0,1] - abs max d2! x x[1,-1] - abs x x[-1,1] - '
-        'abs max d3! x x[-1,0] - abs x x[1,0] - abs max d4! d1@ d2@ min d3@ min d4@ min mind! mind@ d4@ = x x[-1,0] '
-        'x[1,0] min x[-1,0] x[1,0] max clamp mind@ d2@ = x x[0,-1] x[0,1] min x[0,-1] x[0,1] max clamp mind@ d3@ = x '
-        'x[1,-1] x[-1,1] min x[1,-1] x[-1,1] max clamp x x[-1,-1] x[1,1] min x[-1,-1] x[1,1] max clamp ? ? ?',
-        # mode 19
-        f'x[-1,-1] x[0,-1] + x[1,-1] + x[-1,0] + x[1,0] + x[-1,1] + x[0,1] + x[1,1] + 8 /{rnd}',
-        # mode 20
-        f'x[-1,-1] x[0,-1] + x[1,-1] + x[-1,0] + x + x[1,0] + x[-1,1] + x[0,1] + x[1,1] + 9 /{rnd}',
-        # mode 21
-        f'x x[-1,-1] x[1,1] + 2 /{trnc} x[0,-1] x[0,1] + 2 /{trnc} min x[1,-1] x[-1,1] + 2 /{trnc} min x[-1,0] x[1,0] '
-        f'+ 2 /{trnc} min x[-1,-1] x[1,1] + 2 /{rnd} x[0,-1] x[0,1] + 2 /{rnd} max x[1,-1] x[-1,1] + 2 /{rnd} max '
-        f'x[-1,0] x[1,0] + 2 /{rnd} max clamp',
-        # mode 22
-        f'x[-1,-1] x[1,1] + 2 /{rnd} l1! x[0,-1] x[0,1] + 2 /{rnd} l2! x[1,-1] x[-1,1] + 2 /{rnd} l3! x[-1,0] x[1,0] + '
-        f'2 /{rnd} l4! x l1@ l2@ min l3@ min l4@ min l1@ l2@ max l3@ max l4@ max clamp',
-        # mode 23
-        'x[-1,-1] x[1,1] max mal1! x[-1,-1] x[1,1] min mil1! x[0,-1] x[0,1] max mal2! x[0,-1] x[0,1] min mil2! x[1,-1] '
-        'x[-1,1] max mal3! x[1,-1] x[-1,1] min mil3! x[-1,0] x[1,0] max mal4! x[-1,0] x[1,0] min mil4! mal1@ mil1@ - '
-        'ld1! mal2@ mil2@ - ld2! mal3@ mil3@ - ld3! mal4@ mil4@ - ld4! x x mal1@ - ld1@ min x mal2@ - ld2@ min max x '
-        'mal3@ - ld3@ min max x mal4@ - ld4@ min max 0 max - 0 max mil1@ x - ld1@ min mil2@ x - ld2@ min max mil3@ x - '
-        f'ld3@ min max mil4@ x - ld4@ min max 0 max + {full} min',
-        # mode 24
-        'x[-1,-1] x[1,1] max mal1! x[-1,-1] x[1,1] min mil1! x[0,-1] x[0,1] max mal2! x[0,-1] x[0,1] min mil2! x[1,-1] '
-        'x[-1,1] max mal3! x[1,-1] x[-1,1] min mil3! x[-1,0] x[1,0] max mal4! x[-1,0] x[1,0] min mil4! mal1@ mil1@ - '
-        'ld1! mal2@ mil2@ - ld2! mal3@ mil3@ - ld3! mal4@ mil4@ - ld4! x mal1@ - 0 max u1! x mal2@ - 0 max u2! x mal3@ '
-        '- 0 max u3! x mal4@ - 0 max u4! mil1@ x - 0 max d1! mil2@ x - 0 max d2! mil3@ x - 0 max d3! mil4@ x - 0 max '
-        'd4! x u1@ ld1@ u1@ - min u2@ ld2@ u2@ - min max u3@ ld3@ u3@ - min max u4@ ld4@ u4@ - min max 0 max - 0 max '
-        f'd1@ ld1@ d1@ - min d2@ ld2@ d2@ - min max d3@ ld3@ d3@ - min max d4@ ld4@ d4@ - min max 0 max + {full} min',
-        # mode 25
-        f'x x[-1,0] < {full} x x[-1,0] - ? x x[1,0] < {full} x x[1,0] - ? min x x[-1,-1] < {full} x x[-1,-1] - ? min x '
-        f'x[0,-1] < {full} x x[0,-1] - ? min x x[1,-1] < {full} x x[1,-1] - ? min x x[-1,1] < {full} x x[-1,1] - ? min '
-        f'x x[0,1] < {full} x x[0,1] - ? min x x[1,1] < {full} x x[1,1] - ? min mn! x[-1,0] x < {full} x[-1,0] x - ? '
-        f'x[1,0] x < {full} x[1,0] x - ? min x[-1,-1] x < {full} x[-1,-1] x - ? min x[0,-1] x < {full} x[0,-1] x - ? '
-        f'min x[1,-1] x < {full} x[1,-1] x - ? min x[-1,1] x < {full} x[-1,1] x - ? min x[0,1] x < {full} x[0,1] x - ? '
-        f'min x[1,1] x < {full} x[1,1] x - ? min pl! x pl@ 2 /{trnc} mn@ pl@ - 0 max min + {full} min mn@ 2 /{trnc} '
-        'pl@ mn@ - 0 max min - 0 max',
-        # mode 26
-        'x[-1,-1] x[0,-1] min x[0,-1] x[1,-1] min max x[1,-1] x[1,0] min max x[1,0] x[1,1] min max x[0,1] x[1,1] min '
-        'x[-1,1] x[0,1] min max x[-1,0] x[-1,1] min max x[-1,-1] x[-1,0] min max max lower! x[-1,-1] x[0,-1] max '
-        'x[0,-1] x[1,-1] max min x[1,-1] x[1,0] max min x[1,0] x[1,1] max min x[0,1] x[1,1] max x[-1,1] x[0,1] max min '
-        'x[-1,0] x[-1,1] max min x[-1,-1] x[-1,0] max min min upper! x lower@ upper@ min lower@ upper@ max clamp',
-        # mode 27
-        'x[-1,-1] x[1,1] min x[-1,-1] x[0,-1] min max x[0,1] x[1,1] min max x[0,-1] x[0,1] min max x[0,-1] x[1,-1] min '
-        'x[-1,1] x[0,1] min max x[1,-1] x[-1,1] min max x[1,-1] x[1,0] min max max x[-1,0] x[-1,1] min x[-1,0] x[1,0] '
-        'min max x[1,0] x[1,1] min max x[-1,-1] x[-1,0] min max max lower! x[-1,-1] x[1,1] max x[-1,-1] x[0,-1] max '
-        'min x[0,1] x[1,1] max min x[0,-1] x[0,1] max min x[0,-1] x[1,-1] max x[-1,1] x[0,1] max min x[1,-1] x[-1,1] '
-        'max min x[1,-1] x[1,0] max min min x[-1,0] x[-1,1] max x[-1,0] x[1,0] max min x[1,0] x[1,1] max min x[-1,-1] '
-        'x[-1,0] max min min upper! x lower@ upper@ min lower@ upper@ max clamp',
-        # mode 28
-        'x[-1,-1] x[0,-1] min x[0,-1] x[1,-1] min max x[1,-1] x[1,0] min max x[1,0] x[1,1] min max x[0,1] x[1,1] min '
-        'x[-1,1] x[0,1] min max x[-1,0] x[-1,1] min max x[-1,-1] x[-1,0] min max max x[-1,-1] x[1,1] min x[1,-1] '
-        'x[-1,1] min max x[0,-1] x[0,1] min max x[-1,0] x[1,0] min max max lower! x[-1,-1] x[0,-1] max x[0,-1] x[1,-1] '
-        'max min x[1,-1] x[1,0] max min x[1,0] x[1,1] max min x[0,1] x[1,1] max x[-1,1] x[0,1] max min x[-1,0] x[-1,1] '
-        'max min x[-1,-1] x[-1,0] max min min x[-1,-1] x[1,1] max x[1,-1] x[-1,1] max min x[0,-1] x[0,1] max min '
-        'x[-1,0] x[1,0] max min min upper! x lower@ upper@ min lower@ upper@ max clamp'
-    ]
-    
-    orig = clip
-    
-    clip = core.akarin.Expr(clip, [expr[i] for i in mode])
-    
-    if not edges:
-        expr = 'X 0 = Y 0 = X width 1 - = Y height 1 - = or or or y x ?'
-        clip = core.akarin.Expr([clip, orig], [expr if i else '' for i in mode])
-    
-    return clip
 
 @float_decorator(num_clips=2)
 def vs_repair(clip: vs.VideoNode, refclip: vs.VideoNode, /, mode: int | list[int] = 2,
