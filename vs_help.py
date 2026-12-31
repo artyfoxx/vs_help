@@ -12,7 +12,7 @@ Functions:
     degrain_n
     destripe (float only)
     daa
-    znedi3aas
+    nnedi3aas
     dehalo_mask
     tp7_deband_mask
     dehalo_alpha
@@ -33,7 +33,6 @@ Functions:
     sbr_v (float support)
     vs_blur (float support)
     vs_sharpen (float support)
-    vs_clamp (float support)
     min_blur (float support)
     dither_luma_rebuild
     vs_expand_multi (float support)
@@ -118,11 +117,11 @@ def float_decorator(num_clips: int = 1, chroma_align: bool = True) -> Callable:
                 raise TypeError(f'{func_name} the clip(s) must be of the vs.VideoNode type')
             
             if all(i.format.color_family == vs.GRAY for i in args[:num_clips]):
-                point = 0
+                idx = 0
             elif all(i.format.color_family == vs.YUV for i in args[:num_clips]):
-                point = 1 if chroma_align else 0
+                idx = 1 if chroma_align else 0
             elif all(i.format.color_family == vs.RGB for i in args[:num_clips]):
-                point = 2
+                idx = 2
             else:
                 raise TypeError(f'{func_name}: Unsupported color family')
             
@@ -140,9 +139,9 @@ def float_decorator(num_clips: int = 1, chroma_align: bool = True) -> Callable:
                      ['x 1 min 0 max', 'x 0.5 - 0.5 min -0.5 max', 'x 0.5 - 0.5 min -0.5 max'],
                      ['x 1 min 0 max', 'x 1 min 0 max', 'x 1 min 0 max']]
             
-            clips = [core.std.Expr(i, expr0[point][:i.format.num_planes]) for i in args[:num_clips]]
+            clips = [core.std.Expr(i, expr0[idx][:i.format.num_planes]) for i in args[:num_clips]]
             clip = func(*clips, *args[num_clips:], **kwargs)
-            clip = core.std.Expr(clip, expr1[point][:clip.format.num_planes])
+            clip = core.std.Expr(clip, expr1[idx][:clip.format.num_planes])
             
             return clip
         
@@ -322,7 +321,10 @@ def bion_dehalo(clip: vs.VideoNode, mode: int = 13, rep: bool = True, rg: bool =
             3 - самая аккуратная.
             4 - самая ядрёная.
             1 and 2 - где-то посредине.
-            5...7 - тоже, что 2...4, но для постоения нерезкой маски вместо линейной используется свёртка Гаусса.
+            5...7 - тоже, что 2...4, но для построения нерезкой маски вместо квадратного ядра свёртки используется
+                треугольное.
+            8...10 - тоже, что 2...4, но для построения нерезкой маски вместо квадратного ядра свёртки используется
+                аппроксимация ядра Гаусса через последовательную свёртку двух треугольных ядер.
         m: Показать маску вместо результата. По умолчанию False.
     
     ---
@@ -346,8 +348,11 @@ def bion_dehalo(clip: vs.VideoNode, mode: int = 13, rep: bool = True, rg: bool =
             3 is the most accurate.
             4 is the most powerful.
             1 and 2 are somewhere in the middle.
-            5...7 are the same as 2...4, but Gaussian convolution is used to build the unsharp mask
-                instead of a linear one.
+            5...7 is the same as 2...4, but to build an unsharp mask, a triangular convolution core is used instead
+                of a square one.
+            8...10 is the same as 2...4, but to build an unsharp mask instead of a square convolution kernel, an
+                approximation of the Gaussian kernel is used through sequential convolution of two triangular kernels.
+            
         m: Show mask instead of result. Defaults to False.
     """
     func_name = 'bion_dehalo'
@@ -368,34 +373,41 @@ def bion_dehalo(clip: vs.VideoNode, mode: int = 13, rep: bool = True, rg: bool =
     if clip.format.sample_type == vs.INTEGER:
         factor = 1 << clip.format.bits_per_sample - 8
         half = 128 * factor
+        expr0 = f'x {4 * factor} - 4 *'
+        expr1 = 'x y 1.2 * -'
+        expr2 = f'x y - {factor} - 128 *'
+        expr3 = f'x {half} - y {half} - * 0 < {half} x {half} - abs y {half} - abs 2 * < x y {half} - 2 * {half} + ? ?'
     else:
         factor = 1 / 255
-        half = 0.5
-    
-    expr0 = f'x {4 * factor} - 4 *'
-    expr1 = 'x y 1.2 * -'
-    expr2 = f'x y - {factor} - 128 *'
-    expr3 = f'x {half} - y {half} - * 0 < {half} x {half} - abs y {half} - abs 2 * < x y {half} - 2 * {half} + ? ?'
+        expr0 = f'x {4 * factor} - 4 * 1 min 0 max'
+        expr1 = 'x y 1.2 * - 1 min 0 max'
+        expr2 = f'x y - {factor} - 128 * 1 min 0 max'
+        expr3 = 'x 0.5 - y 0.5 - * 0 < 0.5 x 0.5 - abs y 0.5 - abs 2 * < x y 0.5 - 2 * 0.5 + ? ?'
     
     def get_mask(clip: vs.VideoNode, mask: int) -> vs.VideoNode:
         
         match mask:
             case 0:
-                m1 = core.std.Expr(core.artyfox.Convolution(clip, 'min/max'), expr0)
-                m2 = core.artyfox.Expand(core.artyfox.Expand(m1))
-                m2 = core.artyfox.Inflate(core.std.Merge(m2, core.artyfox.Expand(m2)))
+                m1 = core.artyfox.Convolution(clip, mode='min/max').std.Expr(expr0)
+                m2 = core.artyfox.Expand(m1).artyfox.Expand()
+                m2 = core.std.Merge(m2, core.artyfox.Expand(m2)).artyfox.Inflate()
                 m3 = core.std.Expr([core.std.Merge(m2, core.artyfox.Expand(m2)), core.artyfox.Deflate(m1)], expr1)
                 m3 = core.artyfox.Inflate(m3)
             case 1:
-                m1 = core.artyfox.UnsharpMask(clip, 40, 2, 0)
-                m1 = core.artyfox.Inflate(core.artyfox.Expand(core.std.Expr([clip, m1], expr2)))
-                m2 = core.artyfox.Expand(core.artyfox.Expand(m1))
-                m3 = core.artyfox.Expand(core.artyfox.RemoveGrain(core.std.Expr([m1, m2], 'y x -'), 21))
+                m1 = core.artyfox.UnsharpMask(clip, 40, 2, 0, 'box')
+                m1 = core.std.Expr([clip, m1], expr2).artyfox.Expand().artyfox.Inflate()
+                m2 = core.artyfox.Expand(m1).artyfox.Expand()
+                m3 = core.std.Expr([m1, m2], 'y x -').artyfox.RemoveGrain(21).artyfox.Expand()
             case 2:
                 m1 = core.artyfox.UnsharpMask(clip, 40, 2, 0, 'stack')
-                m1 = core.artyfox.Inflate(core.artyfox.Expand(core.std.Expr([clip, m1], expr2)))
-                m2 = core.artyfox.Expand(core.artyfox.Expand(m1))
-                m3 = core.artyfox.Expand(core.artyfox.RemoveGrain(core.std.Expr([m1, m2], 'y x -'), 21))
+                m1 = core.std.Expr([clip, m1], expr2).artyfox.Expand().artyfox.Inflate()
+                m2 = core.artyfox.Expand(m1).artyfox.Expand()
+                m3 = core.std.Expr([m1, m2], 'y x -').artyfox.RemoveGrain(21).artyfox.Expand()
+            case 3:
+                m1 = core.artyfox.UnsharpMask(clip, 40, [1, 1], 0, 'stack')
+                m1 = core.std.Expr([clip, m1], expr2).artyfox.Expand().artyfox.Inflate()
+                m2 = core.artyfox.Expand(m1).artyfox.Expand()
+                m3 = core.std.Expr([m1, m2], 'y x -').artyfox.RemoveGrain(21).artyfox.Expand()
         
         return m3
     
@@ -414,10 +426,19 @@ def bion_dehalo(clip: vs.VideoNode, mode: int = 13, rep: bool = True, rg: bool =
             mask = core.std.Expr([get_mask(clip, 0), get_mask(clip, 2)], 'x y min')
         case 7:
             mask = core.std.Expr([get_mask(clip, 0), get_mask(clip, 2)], 'x y max')
+        case 8:
+            mask = get_mask(clip, 3)
+        case 9:
+            mask = core.std.Expr([get_mask(clip, 0), get_mask(clip, 3)], 'x y min')
+        case 10:
+            mask = core.std.Expr([get_mask(clip, 0), get_mask(clip, 3)], 'x y max')
         case _:
-            raise ValueError(f'{func_name}: Please use 1...7 mask value')
+            raise ValueError(f'{func_name}: Please use 1...10 mask value')
     
-    blurr = core.artyfox.RemoveGrain(core.artyfox.RemoveGrain(min_blur(clip, 1), 11), 11)
+    if m:
+        return core.artyfox.Convert(mask, format=orig.format.id) if space == vs.YUV else mask
+    
+    blurr = core.artyfox.RemoveGrain(min_blur(clip, 1), 11).artyfox.RemoveGrain(11)
     
     if rg:
         dh1 = core.std.MaskedMerge(core.artyfox.Repair(clip, core.artyfox.RemoveGrain(clip, 21), 1), blurr, mask)
@@ -430,13 +451,10 @@ def bion_dehalo(clip: vs.VideoNode, mode: int = 13, rep: bool = True, rg: bool =
     d_d  = core.std.Expr([dh1_d, med2_d], expr3)
     dh2 = core.artyfox.MergeDiff(dh1, d_d)
     
-    clip = vs_clamp(clip, core.artyfox.Repair(clip, dh2, mode) if rep else dh2, clip, 0, 20)
+    clip = core.artyfox.Clamp(clip, core.artyfox.Repair(clip, dh2, mode) if rep else dh2, clip, 0, 20)
     
     if space == vs.YUV:
         clip = core.std.ShufflePlanes([clip, orig], list(range(orig.format.num_planes)), space)
-    
-    if m:
-        clip = core.resize.Point(mask, format=orig.format.id) if space == vs.YUV else mask
     
     return clip
 
@@ -472,8 +490,6 @@ def mask_detail(clip: vs.VideoNode, dx: float | None = None, dy: float | None = 
     if clip.format.sample_type != vs.FLOAT:
         raise TypeError(f'{func_name}: integer sample type is not supported')
     
-    clip = core.std.SetFieldBased(clip, 0)
-    
     space = clip.format.color_family
     
     if space == vs.YUV:
@@ -504,7 +520,7 @@ def mask_detail(clip: vs.VideoNode, dx: float | None = None, dy: float | None = 
         clip = core.artyfox.RemoveGrain(clip, 12)
     
     if space == vs.YUV:
-        clip = core.resize.Point(clip, format=format_id)
+        clip = core.artyfox.Convert(clip, format=format_id)
     
     return clip
 
@@ -657,9 +673,8 @@ def daa(clip: vs.VideoNode, weight: float = 0.5, planes: int | list[int] | None 
     
     dbl_d = core.artyfox.MakeDiff(clip, dbl, planes=planes)
     mode = 20 if clip.width > 1100 else 11
-    shrp_d = core.artyfox.MakeDiff(
-        dbl, core.artyfox.RemoveGrain(dbl, [mode if i in planes else 0 for i in range(num_p)]), planes=planes
-        )
+    shrp_d = core.artyfox.MakeDiff(dbl, dbl.artyfox.RemoveGrain([mode if i in planes else 0 for i in range(num_p)]),
+                                   planes=planes)
     d_d = core.artyfox.Repair(shrp_d, dbl_d, [13 if i in planes else 0 for i in range(num_p)])
     clip = core.artyfox.MergeDiff(dbl, d_d, planes=planes)
     
@@ -702,12 +717,13 @@ def nnedi3aas(clip: vs.VideoNode, rg: int = 20, rep: int = 13, clamp: int = 0, p
     
     if clamp > 0:
         shrp_d = core.artyfox.MakeDiff(
-            dbl, vs_clamp(dbl, core.artyfox.RemoveGrain(dbl, [rg if i in planes else 0 for i in range(num_p)]),
-                          dbl, 0, clamp, planes=planes), planes=planes
-            )
+            dbl, core.artyfox.Clamp(dbl, dbl.artyfox.RemoveGrain([rg if i in planes else 0 for i in range(num_p)]),
+                                    dbl, 0, clamp, planes=planes),
+            planes=planes)
     else:
-        shrp_d = core.artyfox.MakeDiff(dbl, core.artyfox.RemoveGrain(dbl, [rg if i in planes else 0 for i in range(num_p)]),
-                              planes=planes)
+        shrp_d = core.artyfox.MakeDiff(
+            dbl, core.artyfox.RemoveGrain(dbl, [rg if i in planes else 0 for i in range(num_p)]), planes=planes
+            )
     
     d_d = core.artyfox.Repair(shrp_d, dbl_d, [rep if i in planes else 0 for i in range(num_p)])
     clip = core.artyfox.MergeDiff(dbl, d_d, planes=planes)
@@ -752,24 +768,24 @@ def dehalo_mask(clip: vs.VideoNode, expand: float = 0.5, iterations: int = 2, br
     
     factor = 1 << clip.format.bits_per_sample - 8
     
-    clip = core.std.Expr([clip, core.artyfox.Expand(core.artyfox.Expand(clip))], f'y x - {shift * factor} - 128 *')
+    clip = core.std.Expr([clip, clip.artyfox.Expand().artyfox.Expand()], f'y x - {shift * factor} - 128 *')
     mask = core.tcanny.TCanny(clip, sigma=sqrt(expand * 2), mode=-1).std.Expr('x 16 *')
     
     for _ in range(iterations):
-        clip = core.artyfox.Expand(clip)
+        clip = clip.artyfox.Expand()
     
     for _ in range(iterations):
-        clip = core.artyfox.Inpand(clip)
+        clip = clip.artyfox.Inpand()
     
     clip = core.std.Invert(clip).std.Binarize(80 * factor)
     
     if brz < 255:
-        clip = core.artyfox.Inflate(core.artyfox.Inflate(clip)).std.Binarize(brz * factor)
+        clip = clip.artyfox.Inflate().artyfox.Inflate().std.Binarize(brz * factor)
     
-    mask = core.std.Expr([mask, core.artyfox.RemoveGrain(clip, 12, edges=True)], 'x y min')
+    mask = core.std.Expr([mask, clip.artyfox.RemoveGrain(12)], 'x y min')
     
     if space == vs.YUV:
-        mask = core.resize.Point(mask, format=format_id)
+        mask = core.artyfox.Convert(mask, format=format_id)
     
     return mask
 
@@ -2143,46 +2159,6 @@ def vs_sharpen(clip: vs.VideoNode, amount_h: float = 0, amount_v: float | None =
         raise ValueError(f'{func_name}: the "amount" allowable range is from -1.58 to +1.0 ')
     
     clip = vs_blur(clip, -amount_h, -amount_v, planes)
-    
-    return clip
-
-@float_decorator(num_clips=3, chroma_align=False)
-def vs_clamp(clip: vs.VideoNode, bright_limit: vs.VideoNode, dark_limit: vs.VideoNode, /, overshoot: float = 0,
-             undershoot: float = 0, planes: int | list[int] | None = None) -> vs.VideoNode:
-    
-    func_name = 'vs_clamp'
-    
-    if not all(isinstance(i, vs.VideoNode) for i in (clip, bright_limit, dark_limit)):
-        raise TypeError(f'{func_name} all clips must be of the vs.VideoNode type')
-    
-    if clip.format.id != bright_limit.format.id or clip.format.id != dark_limit.format.id:
-        raise ValueError(f'{func_name}: "clip", "bright_limit" and "dark_limit" must have the same format')
-    
-    if clip.format.color_family not in {vs.YUV, vs.GRAY}:
-        raise TypeError(f'{func_name}: Unsupported color family')
-    
-    if not isinstance(overshoot, int | float):
-        raise TypeError(f'{func_name}: invalid "overshoot"')
-    
-    if not isinstance(undershoot, int | float):
-        raise TypeError(f'{func_name}: invalid "undershoot"')
-    
-    num_p = clip.format.num_planes
-    
-    factor = 1 << clip.format.bits_per_sample - 8 if clip.format.sample_type == vs.INTEGER else 1 / 255
-    expr = f'x y {overshoot * factor} + min z {undershoot * factor} - max'
-    
-    match planes:
-        case None:
-            planes = list(range(num_p))
-        case int() if planes in range(num_p):
-            planes = [planes]
-        case [int(), *_] if len(set(planes)) == len(planes) and set(planes) <= set(range(num_p)):
-            pass
-        case _:
-            raise ValueError(f'{func_name}: invalid "planes"')
-    
-    clip = core.std.Expr([clip, bright_limit, dark_limit], [expr if i in planes else '' for i in range(num_p)])
     
     return clip
 
