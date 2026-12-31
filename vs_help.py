@@ -52,7 +52,6 @@ Functions:
     rescaler (float only)
     sc_detect
     getnative (float only)
-    vs_median_blur (float support)
     chroma_up (float support)
     chroma_down (float support)
 """
@@ -429,7 +428,7 @@ def bion_dehalo(clip: vs.VideoNode, mode: int = 13, rep: bool = True, rg: bool =
     
     dh1_d = core.artyfox.MakeDiff(clip, dh1)
     tmp = sbr(dh1)
-    med2_d = core.artyfox.MakeDiff(tmp, vs_median_blur(tmp, 2))
+    med2_d = core.artyfox.MakeDiff(tmp, core.artyfox.MedianBlur(tmp, 2))
     d_d  = core.std.Expr([dh1_d, med2_d], expr3)
     dh2 = core.artyfox.MergeDiff(dh1, d_d)
     
@@ -936,7 +935,7 @@ def fine_dehalo(clip: vs.VideoNode, rx: float = 2, ry: float | None = None, thmi
         half = 128 * factor
         
         bb = core.artyfox.RemoveGrain(dehaloed, 11)
-        bb2 = core.artyfox.Repair(bb, core.artyfox.Repair(bb, vs_median_blur(bb, 2), 1), 1)
+        bb2 = core.artyfox.Repair(bb, core.artyfox.Repair(bb, core.artyfox.MedianBlur(bb, 2), 1), 1)
         xd = core.artyfox.MakeDiff(bb, bb2).std.Expr(f'x {half} - 2.49 * {contra} * {half} +')
         xdd = core.std.Expr([xd, core.artyfox.MakeDiff(clip, dehaloed)],
                             f'x {half} - y {half} - * 0 < {half} x {half} - abs y {half} - abs < x y ? ?')
@@ -2226,7 +2225,7 @@ def min_blur(clip: vs.VideoNode, r: int = 1, planes: int | list[int] | None = No
             rg11_d = core.artyfox.RemoveGrain(rg11_d, [20 if i in planes else 0 for i in range(num_p)])
             rg11_d = core.artyfox.MakeDiff(clip, rg11_d, planes=planes)
             
-            rg4_d = vs_median_blur(clip, 2, planes=planes)
+            rg4_d = core.artyfox.MedianBlur(clip, 2, planes=planes)
             rg4_d = core.artyfox.MakeDiff(clip, rg4_d, planes=planes)
         case 3:
             rg11_d = core.artyfox.RemoveGrain(clip, [11 if i in planes else 0 for i in range(num_p)])
@@ -2234,7 +2233,7 @@ def min_blur(clip: vs.VideoNode, r: int = 1, planes: int | list[int] | None = No
             rg11_d = core.artyfox.RemoveGrain(rg11_d, [20 if i in planes else 0 for i in range(num_p)])
             rg11_d = core.artyfox.MakeDiff(clip, rg11_d, planes=planes)
             
-            rg4_d = vs_median_blur(clip, 3, planes=planes)
+            rg4_d = core.artyfox.MedianBlur(clip, 3, planes=planes)
             rg4_d = core.artyfox.MakeDiff(clip, rg4_d, planes=planes)
         case _:
             raise ValueError(f'{func_name}: Please use 1...3 "r" value')
@@ -3790,78 +3789,6 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
         return clip
     
     clip = core.std.FrameEval(clip, partial(get_native, clip=clip, frange=frange), prop_src=clip, clip_src=clip)
-    
-    return clip
-
-@float_decorator(chroma_align=False)
-def vs_median_blur(clip: vs.VideoNode, /, radius: int = 2, planes: int | list[int] | None = None,
-                   edges: bool = True, mirror: bool = False) -> vs.VideoNode:
-    """[RU] Пространственное медианное размытие с заданным радиусом.
-    
-    Args:
-        clip: Входной клип.
-        radius: Радиус размытия. По умолчанию 2.
-        planes: Плоскость(и) для обработки. По умолчанию None (все).
-        edges: Если True, то размытие применяется даже к границам кадра. По умолчанию True.
-        mirror: Обработка пикселей, которые выходят за границы кадра. По умолчанию False.
-            False - пиксели, выходящие за границы кадра, заменяются на ближайшие к границам пиксели.
-            True - пиксели за границами кадра отзеркаливаются.
-    
-    ---
-    
-    [EN] Spatial median blur with a given radius.
-    
-    Args:
-        clip: Input clip.
-        radius: Blur radius. Default is 2.
-        planes: The plane(s) to process. Defaults to None (all).
-        edges: If True, blur is applied even to frame edges. Default is True.
-        mirror: Process pixels that extend beyond the frame edges. Default is False.
-            False - pixels that extend beyond the frame edges are replaced by pixels closest to the edges.
-            True - pixels outside the frame edges are mirrored.
-    """
-    func_name = 'vs_median_blur'
-    
-    if not isinstance(clip, vs.VideoNode):
-        raise TypeError(f'{func_name}: clip must be VideoNode, not {type(clip)}')
-    
-    if clip.format.color_family not in {vs.YUV, vs.GRAY}:
-        raise TypeError(f'{func_name}: unsupported color family')
-    
-    if not isinstance(radius, int) or radius not in range(1, 128):
-        raise ValueError(f'{func_name}: invalid "radius"')
-    
-    num_p = clip.format.num_planes
-    
-    match planes:
-        case None:
-            planes = list(range(num_p))
-        case int() if planes in range(num_p):
-            planes = [planes]
-        case [int(), *_] if len(set(planes)) == len(planes) and set(planes) <= set(range(num_p)):
-            pass
-        case _:
-            raise ValueError(f'{func_name}: invalid "planes"')
-    
-    if not isinstance(edges, bool):
-        raise TypeError(f'{func_name}: invalid "edges"')
-    
-    if not isinstance(mirror, bool):
-        raise TypeError(f'{func_name}: invalid "mirror"')
-    
-    orig = clip
-    side = radius * 2 + 1
-    square = side ** 2
-    
-    expr = (f'x {' '.join(f'x[{j - radius},{i - radius}]' for i in range(side) for j in range(side)
-                          if i - radius or j - radius)} '
-            f'sort{square - 1} drop{square // 2 - 1} min! max! drop{square // 2 - 1} min@ max@ clamp')
-    
-    clip = core.akarin.Expr(clip, [expr if i in planes else '' for i in range(num_p)], boundary=mirror)
-    
-    if not edges:
-        expr = f'X {radius} < Y {radius} < X width {radius} - >= Y height {radius} - >= or or or y x ?'
-        clip = core.akarin.Expr([clip, orig], [expr if i in planes else '' for i in range(num_p)])
     
     return clip
 
