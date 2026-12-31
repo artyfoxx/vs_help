@@ -48,7 +48,6 @@ Functions:
     vs_backward_clense (float support)
     vs_forward_clense (float support)
     vs_vertical_cleaner (float support)
-    vs_convolution (float support)
     crazy_plane_stats (float support)
     out_of_range_search
     rescaler (float only)
@@ -393,7 +392,7 @@ def bion_dehalo(clip: vs.VideoNode, mode: int = 13, rep: bool = True, rg: bool =
         
         match mask:
             case 0:
-                m1 = core.std.Expr(vs_convolution(clip, 'min/max'), expr0)
+                m1 = core.std.Expr(core.artyfox.Convolution(clip, 'min/max'), expr0)
                 m2 = vs_expand(vs_expand(m1))
                 m2 = vs_inflate(core.std.Merge(m2, vs_expand(m2)))
                 m3 = core.std.Expr([core.std.Merge(m2, vs_expand(m2)), vs_deflate(m1)], expr1)
@@ -797,8 +796,13 @@ def tp7_deband_mask(clip: vs.VideoNode, thr: float | list[float] = 8, scale: flo
     clip = core.std.SetFieldBased(clip, 0)
     
     space = clip.format.color_family
-    
-    clip = vs_convolution(clip, 'prewitt', total=1 / scale) if mt_prewitt else core.std.Prewitt(clip, scale=scale)
+
+    if mt_prewitt:
+        clip = core.artyfox.Convolution(clip, 'prewitt')
+        if scale != 1:
+            clip = core.std.Expr(clip, f'x {scale} *')
+    else:
+        clip = core.std.Prewitt(clip, scale=scale)
     
     clip = core.artyfox.Binarize(clip, thr)
     
@@ -864,8 +868,8 @@ def dehalo_alpha(clip: vs.VideoNode, rx: float = 2.0, ry: float = 2.0, darkstr: 
     
     halos = core.artyfox.Resize(clip, m4(w / rx), m4(h / ry), kernel='bicubic', gamma=vs.TRANSFER_LINEAR)
     halos = core.artyfox.Resize(halos, w, h, kernel='bicubic', b=1, c=0, gamma=vs.TRANSFER_LINEAR)
-    are = vs_convolution(clip, 'min/max')
-    ugly = vs_convolution(halos, 'min/max')
+    are = core.artyfox.Convolution(clip, 'min/max')
+    ugly = core.artyfox.Convolution(halos, 'min/max')
     so = core.std.Expr(
         [ugly, are],
         f'y x - y 0.000001 + / {full - 1} * {lowsens * factor} - y {full} + {full * 2} / {highsens / 100} + *'
@@ -944,7 +948,7 @@ def fine_dehalo(clip: vs.VideoNode, rx: float = 2, ry: float | None = None, thmi
                             f'x {half} - y {half} - * 0 < {half} x {half} - abs y {half} - abs < x y ? ?')
         dehaloed = vs_merge_diff(dehaloed, xdd)
     
-    edges = vs_convolution(clip, 'prewitt') if mt_prewitt else core.std.Prewitt(clip)
+    edges = core.artyfox.Convolution(clip, 'prewitt') if mt_prewitt else core.std.Prewitt(clip)
     
     strong = core.std.Expr(edges, f'x {thmi} - {thma - thmi} / {full} *')
     large = vs_expand_multi(strong, sw=rx_i, sh=ry_i)
@@ -1015,10 +1019,10 @@ def fine_dehalo2(clip: vs.VideoNode, hconv: list[int] | None = None, vconv: list
         
         return clip
     
-    fix_h = vs_convolution(clip, [[1], vconv])
-    fix_v = vs_convolution(clip, [hconv, [1]])
-    mask_h = vs_convolution(clip, [1, 2, 1, 0, 0, 0, -1, -2, -1], saturate=0, total=4.0)
-    mask_v = vs_convolution(clip, [1, 0, -1, 2, 0, -2, 1, 0, -1], saturate=0, total=4.0)
+    fix_h = core.artyfox.Convolution(clip, vconv, mode='vertical')
+    fix_v = core.artyfox.Convolution(clip, hconv, mode='horizontal')
+    mask_h = core.artyfox.Convolution(clip, [1, 2, 1, 0, 0, 0, -1, -2, -1], divisor=4.0, saturate=False)
+    mask_v = core.artyfox.Convolution(clip, [1, 0, -1, 2, 0, -2, 1, 0, -1], divisor=4.0, saturate=False)
     temp_h = core.std.Expr([mask_h, mask_v], 'x 3 * y -')
     temp_v = core.std.Expr([mask_v, mask_h], 'x 3 * y -')
     
@@ -1296,7 +1300,9 @@ def diff_mask(first: vs.VideoNode, second: vs.VideoNode, thr: float = 8, scale: 
         case None:
             clip = core.std.Expr(clip, f'x {scale} *')
         case True:
-            clip = vs_convolution(clip, 'prewitt', total=1 / scale)
+            clip = core.artyfox.Convolution(clip, 'prewitt')
+            if scale != 1:
+                clip = core.std.Expr(clip, f'x {scale} *')
         case False:
             clip = core.std.Prewitt(clip, scale=scale)
         case _:
@@ -1926,11 +1932,11 @@ def vinverse(clip: vs.VideoNode, sstr: float = 2.7, amnt: int = 255, scl: float 
     if not isinstance(amnt, int) or amnt < 0 or amnt > 255:
         raise ValueError(f'{func_name}: invalid "amnt"')
     
-    v_blur = vs_convolution(clip, [[1], [50, 99, 50]], planes=planes)
+    v_blur = core.artyfox.Convolution(clip, [50, 99, 50], mode='vertical', planes=planes)
     v_blur_d = vs_make_diff(clip, v_blur, planes=planes)
     
     if clip2 is None:
-        v_shrp = vs_convolution(v_blur, [[1], [1, 4, 6, 4, 1]], planes=planes)
+        v_shrp = core.artyfox.Convolution(v_blur, [1, 4, 6, 4, 1], mode='vertical', planes=planes)
         v_shrp = core.std.Expr([v_blur, v_shrp], [f'x x y - {sstr} * +' if i in planes else '' for i in range(num_p)])
         v_shrp_d = vs_make_diff(v_shrp, v_blur, planes=planes)
     elif (isinstance(clip2, vs.VideoNode) and clip.num_frames == clip2.num_frames
@@ -2000,7 +2006,7 @@ def vinverse2(clip: vs.VideoNode, sstr: float = 2.7, amnt: int = 255, scl: float
     v_blur = sbr_v(clip, planes=planes)
     v_blur_d = vs_make_diff(clip, v_blur, planes=planes)
     
-    v_shrp = vs_convolution(v_blur, [[1], [1, 2, 1]], planes=planes)
+    v_shrp = core.artyfox.Convolution(v_blur, [1, 2, 1], mode='vertical', planes=planes)
     v_shrp  = core.std.Expr([v_blur, v_shrp], [f'x x y - {sstr} * +' if i in planes else '' for i in range(num_p)])
     v_shrp_d = vs_make_diff(v_shrp, v_blur, planes=planes)
     
@@ -2045,9 +2051,9 @@ def sbr(clip: vs.VideoNode, planes: int | list[int] | None = None) -> vs.VideoNo
         case _:
             raise ValueError(f'{func_name}: invalid "planes"')
     
-    rg11 = vs_convolution(clip, [1, 2, 1, 2, 4, 2, 1, 2, 1], planes=planes)
+    rg11 = core.artyfox.Convolution(clip, [1, 2, 1, 2, 4, 2, 1, 2, 1], planes=planes)
     rg11_d = vs_make_diff(clip, rg11, planes=planes)
-    rg11_dd = vs_convolution(rg11_d, [1, 2, 1, 2, 4, 2, 1, 2, 1], planes=planes)
+    rg11_dd = core.artyfox.Convolution(rg11_d, [1, 2, 1, 2, 4, 2, 1, 2, 1], planes=planes)
     rg11_dd = vs_make_diff(rg11_d, rg11_dd, planes=planes)
     rg11_dd = core.std.Expr([chroma_up(rg11_dd, planes), chroma_up(rg11_d, planes)],
                             [expr if i in planes else '' for i in range(num_p)])
@@ -2081,9 +2087,9 @@ def sbr_v(clip: vs.VideoNode, planes: int | list[int] | None = None) -> vs.Video
         case _:
             raise ValueError(f'{func_name}: invalid "planes"')
     
-    rg11 = vs_convolution(clip, [[1], [1, 2, 1]], planes=planes)
+    rg11 = core.artyfox.Convolution(clip, [1, 2, 1], mode='vertical', planes=planes)
     rg11_d = vs_make_diff(clip, rg11, planes=planes)
-    rg11_dd = vs_convolution(rg11_d, [[1], [1, 2, 1]], planes=planes)
+    rg11_dd = core.artyfox.Convolution(rg11_d, [1, 2, 1], mode='vertical', planes=planes)
     rg11_dd = vs_make_diff(rg11_d, rg11_dd, planes=planes)
     rg11_dd = core.std.Expr([chroma_up(rg11_dd, planes), chroma_up(rg11_d, planes)],
                             [expr if i in planes else '' for i in range(num_p)])
@@ -2898,152 +2904,6 @@ def vs_vertical_cleaner(clip: vs.VideoNode, /, mode: int | list[int] = 1, edges:
                 'Y 1 <= Y height 2 - >= or y x ?']
         
         clip = core.akarin.Expr([clip, orig], [expr[i] for i in mode])
-    
-    return clip
-
-@float_decorator()
-def vs_convolution(clip: vs.VideoNode, /, mode: str | list[int] | list[list[int]] | None = None,
-                   saturate: int | None = None, total: float | None = None,
-                   planes: int | list[int] | None = None) -> vs.VideoNode:
-    """An unnatural hybrid of std.Convolution, mt_convolution and mt_edge.
-    
-    All named modes from mt_edge are present. The kernel can also be specified as two flat matrices or a square matrix.
-    Unlike std.Convolution, it works correctly with edges.
-    The default mode value is boxblur 3x3.
-    The default value of saturate is 1.
-    The default value of total is the sum of the absolute values of the resulting matrix.
-    For named modes, the default values are changed to obtain the desired result, but they can be overridden by
-    specifying them explicitly.
-    """
-    func_name = 'vs_convolution'
-    
-    if not isinstance(clip, vs.VideoNode):
-        raise TypeError(f'{func_name} the clip must be of the vs.VideoNode type')
-    
-    if clip.format.color_family not in {vs.YUV, vs.GRAY}:
-        raise TypeError(f'{func_name}: Unsupported color family')
-    
-    num_p = clip.format.num_planes
-    
-    match planes:
-        case None:
-            planes = list(range(num_p))
-        case int() if planes in range(num_p):
-            planes = [planes]
-        case [int(), *_] if len(set(planes)) == len(planes) and set(planes) <= set(range(num_p)):
-            pass
-        case _:
-            raise ValueError(f'{func_name}: invalid "planes"')
-    
-    match mode:
-        case [list(a), list(b)] if all(isinstance(i, int) for i in a + b) and len(a) % 2 and len(b) % 2:
-            side_h, side_v = len(a), len(b)
-            mode = [j * i for i in b for j in a]
-        case list() if (all(isinstance(i, int) for i in mode) and
-                        (side_v := round(sqrt(len(mode)))) ** 2 == len(mode) and side_v % 2):
-            side_h = side_v
-        case None:
-            side_h = side_v = 3
-            mode = [1, 1, 1, 1, 1, 1, 1, 1, 1]
-        case 'sobel':
-            side_h = side_v = 3
-            mode = [0, -1, 0, -1, 0, 1, 0, 1, 0]
-            fix = ' abs'
-            div = 2
-        case 'roberts':
-            side_h = side_v = 3
-            mode = [0, 0, 0, 0, 2, -1, 0, -1, 0]
-            fix = ' abs'
-            div = 2
-        case 'laplace':
-            side_h = side_v = 3
-            mode = [1, 1, 1, 1, -8, 1, 1, 1, 1]
-            fix = ' abs'
-            div = 8
-        case 'cartoon':
-            side_h = side_v = 3
-            mode = [0, 2, -1, 0, -1, 0, 0, 0, 0]
-            fix = ' -1 *'
-            div = 1
-        case 'min/max':
-            expr = ['x[-1,-1] x[0,-1] max x[1,-1] max x[-1,0] max x max x[1,0] max x[-1,1] max x[0,1] max x[1,1] max '
-                    'x[-1,-1] x[0,-1] min x[1,-1] min x[-1,0] min x min x[1,0] min x[-1,1] min x[0,1] min x[1,1] min -']
-            div = 1
-        case 'hprewitt':
-            expr = ['x[-1,-1] x[0,-1] 2 * x[1,-1] x[-1,1] -1 * x[0,1] -2 * x[1,1] -1 * + + + + +',
-                    'x[-1,-1] x[1,-1] -1 * x[-1,0] 2 * x[1,0] -2 * x[-1,1] x[1,1] -1 * + + + + +']
-            fix = ' abs'
-            div = 1
-        case 'prewitt':
-            expr = ['x[-1,-1] x[0,-1] x[-1,0] x[1,0] -1 * x[0,1] -1 * x[1,1] -1 * + + + + +',
-                    'x[-1,-1] x[0,-1] x[1,-1] x[-1,1] -1 * x[0,1] -1 * x[1,1] -1 * + + + + +',
-                    'x[-1,-1] x[1,-1] -1 * x[-1,0] x[1,0] -1 * x[-1,1] x[1,1] -1 * + + + + +',
-                    'x[0,-1] -1 * x[1,-1] -1 * x[-1,0] x[1,0] -1 * x[-1,1] x[0,1] + + + + +']
-            fix = ' abs'
-            div = 1
-        case 'kirsch4':
-            expr = ['x[-1,-1] 5 * x[0,-1] 5 * x[1,-1] 5 * x[-1,0] -3 * x[1,0] -3 * '
-                    'x[-1,1] -3 * x[0,1] -3 * x[1,1] -3 * + + + + + + +',
-                    'x[-1,-1] 5 * x[0,-1] -3 * x[1,-1] -3 * x[-1,0] 5 * x[1,0] -3 * '
-                    'x[-1,1] 5 * x[0,1] -3 * x[1,1] -3 * + + + + + + +',
-                    'x[-1,-1] -3 * x[0,-1] -3 * x[1,-1] -3 * x[-1,0] -3 * x[1,0] -3 * '
-                    'x[-1,1] 5 * x[0,1] 5 * x[1,1] 5 * + + + + + + +',
-                    'x[-1,-1] -3 * x[0,-1] -3 * x[1,-1] 5 * x[-1,0] -3 * x[1,0] 5 * '
-                    'x[-1,1] -3 * x[0,1] -3 * x[1,1] 5 * + + + + + + +']
-            fix = ' abs'
-            div = 1
-        case 'kirsch8':
-            expr = ['x[-1,-1] 5 * x[0,-1] 5 * x[1,-1] 5 * x[-1,0] -3 * x[1,0] -3 * '
-                    'x[-1,1] -3 * x[0,1] -3 * x[1,1] -3 * + + + + + + +',
-                    'x[-1,-1] 5 * x[0,-1] 5 * x[1,-1] -3 * x[-1,0] 5 * x[1,0] -3 * '
-                    'x[-1,1] -3 * x[0,1] -3 * x[1,1] -3 * + + + + + + +',
-                    'x[-1,-1] 5 * x[0,-1] -3 * x[1,-1] -3 * x[-1,0] 5 * x[1,0] -3 * '
-                    'x[-1,1] 5 * x[0,1] -3 * x[1,1] -3 * + + + + + + +',
-                    'x[-1,-1] -3 * x[0,-1] -3 * x[1,-1] -3 * x[-1,0] 5 * x[1,0] -3 * '
-                    'x[-1,1] 5 * x[0,1] 5 * x[1,1] -3 * + + + + + + +',
-                    'x[-1,-1] -3 * x[0,-1] -3 * x[1,-1] -3 * x[-1,0] -3 * x[1,0] -3 * '
-                    'x[-1,1] 5 * x[0,1] 5 * x[1,1] 5 * + + + + + + +',
-                    'x[-1,-1] -3 * x[0,-1] -3 * x[1,-1] -3 * x[-1,0] -3 * x[1,0] 5 * '
-                    'x[-1,1] -3 * x[0,1] 5 * x[1,1] 5 * + + + + + + +',
-                    'x[-1,-1] -3 * x[0,-1] -3 * x[1,-1] 5 * x[-1,0] -3 * x[1,0] 5 * '
-                    'x[-1,1] -3 * x[0,1] -3 * x[1,1] 5 * + + + + + + +',
-                    'x[-1,-1] -3 * x[0,-1] 5 * x[1,-1] 5 * x[-1,0] -3 * x[1,0] 5 * '
-                    'x[-1,1] -3 * x[0,1] -3 * x[1,1] -3 * + + + + + + +']
-            fix = ' abs'
-            div = 1
-        case _:
-            raise TypeError(f'{func_name}: invalid "mode"')
-    
-    match saturate:
-        case None:
-            if 'fix' not in locals():
-                fix = ''
-        case 0:
-            fix = ' abs'
-        case 1:
-            fix = ''
-        case 2:
-            fix = ' -1 *'
-        case _:
-            raise TypeError(f'{func_name}: invalid "saturate"')
-    
-    match total:
-        case None:
-            if 'div' not in locals():
-                div = sum(abs(i) for i in mode)
-        case float():
-            div = total
-        case _:
-            raise TypeError(f'{func_name}: invalid "total"')
-    
-    if 'expr' in locals():
-        expr = f'{' '.join(f'{i} {div} /{fix}' for i in expr)}{' max' * (len(expr) - 1)}'
-    else:
-        expr = (f'{' '.join(f'x[{j - (side_h // 2)},{i - (side_v // 2)}] {mode[i * side_h + j]} *'
-                            for i in range(side_v) for j in range(side_h))} '
-                f'{'+ ' * (len(mode) - 1)}{div} /{fix}')
-    
-    clip = core.akarin.Expr(clip, [expr if i in planes else '' for i in range(num_p)])
     
     return clip
 
