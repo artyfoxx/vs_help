@@ -48,12 +48,10 @@ Functions:
     vs_backward_clense (float support)
     vs_forward_clense (float support)
     vs_vertical_cleaner (float support)
-    crazy_plane_stats (float support)
     out_of_range_search
     rescaler (float only)
     sc_detect
     getnative (float only)
-    prop_format (float support)
     vs_expand (float support)
     vs_inpand (float support)
     vs_deflate (float support)
@@ -1723,8 +1721,7 @@ def search_field_diffs(clip: vs.VideoNode, /, mode: int | list[int] = 0, thr: fl
     
     if check:
         clip = core.akarin.PropExpr(clip, lambda: dict(avg1='x.avg0 x.avg1 - abs'))
-        clip = prop_format(clip, ['avg1', 'avg2'], '.20f')
-        clip = core.akarin.Text(clip, 'Even: {x.avg1}\nOdd:  {x.avg2}')
+        clip = core.akarin.Text(clip, 'Even: {x.avg1:.20f}\nOdd:  {x.avg2:.20f}')
     else:
         clip = core.std.FrameEval(clip, partial(dump_diffs, clip=clip), prop_src=clip, clip_src=clip)
     
@@ -3797,46 +3794,6 @@ def getnative(clip: vs.VideoNode, dx: float | list[float] | None = None, dy: flo
         return clip
     
     clip = core.std.FrameEval(clip, partial(get_native, clip=clip, frange=frange), prop_src=clip, clip_src=clip)
-    
-    return clip
-
-def prop_format(clip: vs.VideoNode, prop: str | list[str], modifier: str = '') -> vs.VideoNode:
-    """Format the properties of the clip. All properties are formatted to the string.
-    
-    Args:
-        clip: The clip to format.
-        prop: The property(s) to format.
-        modifier: The modifier to apply to the property (Format Specification Mini-Language). Blank by default.
-    """
-    func_name = 'prop_format'
-    
-    if not isinstance(clip, vs.VideoNode):
-        raise TypeError(f'{func_name}: clip must be a VideoNode, not {type(clip)}')
-    
-    match prop:
-        case str():
-            prop = [prop]
-        case [str(), *a] if all(isinstance(i, str) for i in a):
-            pass
-        case _:
-            raise TypeError(f'{func_name}: prop must be a str or a list of str')
-    
-    if not isinstance(modifier, str):
-        raise TypeError(f'{func_name}: modifier must be a str')
-    
-    def get_prop(n: int, f: vs.VideoFrame) -> vs.VideoFrame:
-        
-        fout = f.copy()
-        
-        for i in prop:
-            if i in f.props:
-                fout.props[i] = f'{f.props[i]:{modifier}}'
-            else:
-                raise KeyError(f'{func_name}: prop {i} is not found in the clip')
-        
-        return fout
-    
-    clip = core.std.ModifyFrame(clip=clip, clips=clip, selector=get_prop)
     
     return clip
 

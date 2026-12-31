@@ -11,7 +11,7 @@ Eternal beta, so there may be bugs in the code.
 * [artyfox-plugin](https://github.com/artyfoxx/artyfox-plugin) >= R26
 * [znedi3](https://github.com/sekrit-twc/znedi3)
 * [VapourSynth-EEDI3](https://github.com/HomeOfVapourSynthEvolution/VapourSynth-EEDI3)
-* [akarin-vapoursynth-plugin](https://github.com/Jaded-Encoding-Thaumaturgy/akarin-vapoursynth-plugin)
+* [akarin-vapoursynth-plugin](https://github.com/Jaded-Encoding-Thaumaturgy/akarin-vapoursynth-plugin) >= v1.5.0
 * [vapoursynth-mvtools](https://github.com/dubhater/vapoursynth-mvtools)
 * [VapourSynth-TCanny](https://github.com/HomeOfVapourSynthEvolution/VapourSynth-TCanny)
 * [vapoursynth-tivtc](https://github.com/dubhater/vapoursynth-tivtc)
