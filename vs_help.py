@@ -8,12 +8,10 @@ Functions:
     float_decorator (float support)
     autotap3 (float support)
     bion_dehalo (float support)
-    fix_border (float support)
     mask_detail (float only)
     degrain_n
     destripe (float only)
     daa
-    average_fields (float support)
     znedi3aas
     dehalo_mask
     tp7_deband_mask
@@ -679,146 +677,6 @@ def daa(clip: vs.VideoNode, weight: float = 0.5, planes: int | list[int] | None 
     
     if len(planes) != num_p:
         clip = core.std.ShufflePlanes([clip if i in planes else dbl_d for i in range(num_p)], list(range(num_p)), space)
-    
-    return clip
-
-@float_decorator()
-def average_fields(clip: vs.VideoNode, /, weight: float = 0.5, shift: int | list[int] = 0,
-                   curve: int | list[int | None] = 1, mode: int = 0, mean: str = 'am') -> vs.VideoNode:
-    """Just an experiment. It leads to a common denominator of the average normalized values of the fields of one frame.
-    
-    Ideally, it should fix interlaced fades painlessly, but in practice this does not always happen.
-    Apparently it depends on the source.
-    """
-    func_name = 'average_fields'
-    
-    if not isinstance(clip, vs.VideoNode):
-        raise TypeError(f'{func_name} the clip must be of the vs.VideoNode type')
-    
-    space = clip.format.color_family
-    num_p = clip.format.num_planes
-    
-    if clip.format.sample_type == vs.INTEGER:
-        factor = 1 << clip.format.bits_per_sample - 8
-        full = 256 * factor - 1
-    else:
-        factor = 1 / 255
-        full = 1
-    
-    match shift:
-        case int() if -255 <= shift <= 255:
-            shift = [shift * factor] * num_p
-        case list() if 0 < len(shift) <= num_p and all(isinstance(i, int) and -255 <= i <= 255 for i in shift):
-            shift = [i * factor for i in shift]
-            if len(shift) < num_p:
-                shift += [shift[-1]] * (num_p - len(shift))
-        case _:
-            raise ValueError(f'{func_name}: "shift" must be "int" or list[int] and -255 <= "shift" <= 255')
-    
-    match curve:
-        case int():
-            curve = [curve] * num_p
-        case list() if 0 < len(curve) <= num_p and all(isinstance(i, int | None) for i in curve):
-            if len(curve) < num_p:
-                curve += [curve[-1]] * (num_p - len(curve))
-        case _:
-            raise ValueError(f'{func_name}: "curve" must be "int" or list[int | None]')
-    
-    def simple_average(clip: vs.VideoNode, weight: float, shift: int, curve: int | None, mode: int,
-                       mean: str) -> vs.VideoNode:
-        
-        if weight == 0:
-            expr0 = f'x.{means[mean]} {shift} +'
-        elif weight == 1:
-            expr0 = f'y.{means[mean]} {shift} +'
-        elif 0 < weight < 1:
-            expr0 = f'x.{means[mean]} {1 - weight} * y.{means[mean]} {weight} * + {shift} +'
-        else:
-            raise ValueError(f'{func_name}: 0 <= "weight" <= 1')
-        
-        if curve is None:
-            return clip
-        
-        match abs(curve):
-            case 0:
-                expr1 = f'{expr0} x.{means[mean]} {shift} + - x {shift} + + {shift} -'
-                expr2 = f'{expr0} y.{means[mean]} {shift} + - y {shift} + + {shift} -'
-            case 1:
-                expr1 = f'{expr0} x.{means[mean]} {shift} + / x {shift} + * {shift} -'
-                expr2 = f'{expr0} y.{means[mean]} {shift} + / y {shift} + * {shift} -'
-            case 2:
-                expr1 = f'x {shift} + {expr0} log x.{means[mean]} {shift} + log / pow {shift} -'
-                expr2 = f'y {shift} + {expr0} log y.{means[mean]} {shift} + log / pow {shift} -'
-            case 3:
-                expr1 = f'{expr0} 1 x.{means[mean]} {shift} + / pow x {shift} + pow {shift} -'
-                expr2 = f'{expr0} 1 y.{means[mean]} {shift} + / pow y {shift} + pow {shift} -'
-            case _:
-                raise ValueError(f'{func_name}: Please use -3...3 or "None" (only in the list) curve values')
-        
-        if curve < 0:
-            clip = core.std.Expr(clip, f'{full} x -')
-        
-        match mode:
-            case 0:
-                clip = core.artyfox.Mean(core.std.SeparateFields(clip, True), mean, norm=False)
-                fields = [clip[::2], clip[1::2]]
-                
-                match weight:
-                    case 0:
-                        fields[1] = core.akarin.Expr(fields, expr2)
-                    case 1:
-                        fields[0] = core.akarin.Expr(fields, expr1)
-                    case _:
-                        fields = [core.akarin.Expr(fields, expr1), core.akarin.Expr(fields, expr2)]
-                
-                clip = core.std.Interleave(fields)
-                clip = core.std.DoubleWeave(clip, True)[::2]
-                clip = core.std.SetFieldBased(clip, 0)
-            case 1:
-                h = clip.height
-                clips = [core.artyfox.Mean(core.std.Crop(clip, 0, 0, i, h - i - 1), mean, norm=False) for i in range(h)]
-                
-                match weight:
-                    case 0:
-                        for i in range(1, h, 2):
-                            clips[i] = core.akarin.Expr([clips[i - 1], clips[i]], expr2)
-                    case 1:
-                        for i in range(0, h - 1, 2):
-                            clips[i] = core.akarin.Expr([clips[i], clips[i + 1]], expr1)
-                    case _:
-                        for i in range(0, h - 1, 2):
-                            clips[i], clips[i + 1] = (core.akarin.Expr([clips[i], clips[i + 1]], expr1),
-                                                      core.akarin.Expr([clips[i], clips[i + 1]], expr2))
-                
-                clip = core.std.StackVertical(clips)
-            case _:
-                raise ValueError(f'{func_name}: Please use 0 or 1 mode value')
-        
-        if curve < 0:
-            clip = core.std.Expr(clip, f'{full} x -')
-        
-        clip = core.std.RemoveFrameProps(clip, ['minimum', 'maximum', means[mean]])
-        
-        return clip
-    
-    means = dict(am='arithmetic_mean', gm='geometric_mean', agm='arithmetic_geometric_mean',
-                 hm='harmonic_mean', chm='contraharmonic_mean', rms='root_mean_square', rmc='root_mean_cube',
-                 median='median')
-    
-    if mean not in means:
-        raise ValueError(f'{func_name}: Invalid mean={mean}')
-    
-    if space == vs.YUV:
-        clips = core.std.SplitPlanes(clip)
-        
-        for i in range(num_p):
-            clips[i] = simple_average(clips[i], weight, shift[i], curve[i], mode, mean)
-        
-        clip = core.std.ShufflePlanes(clips, [0] * num_p, space)
-    elif space == vs.GRAY:
-        clip = simple_average(clip, weight, shift[0], curve[0], mode, mean)
-    else:
-        raise TypeError(f'{func_name}: Unsupported color family')
     
     return clip
 
