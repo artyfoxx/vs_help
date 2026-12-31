@@ -256,8 +256,8 @@ def autotap3(clip: vs.VideoNode, dx: int | None = None, dy: int | None = None, m
         if any((x := i) not in back_args for i in crop_args):
             raise KeyError(f'{func_name}: Unsupported key {x} in crop_args')
     
-    back_args['gamma'] = 'none'
-    crop_args['gamma'] = 'none'
+    back_args['gamma'] = vs.TRANSFER_LINEAR
+    crop_args['gamma'] = vs.TRANSFER_LINEAR
     
     if dx == w and dy == h:
         return core.artyfox.Resize(clip, w, h, kernel='spline36', **crop_args)
@@ -846,8 +846,8 @@ def destripe(clip: vs.VideoNode, dx: int | None = None, dy: int | None = None, k
         resize_keys = {'src_left', 'src_top', 'src_width', 'src_height', 'b', 'c', 'taps', 'confine'}
         descale_args = {key: value for key, value in descale_args.items() if key in resize_keys}
         second_args = {key: value for key, value in second_args.items() if key in resize_keys}
-        fields[0] = core.artyfox.Resize(fields[0], w, h // 2, kernel=kernel, gamma='none', **descale_args)
-        fields[1] = core.artyfox.Resize(fields[1], w, h // 2, kernel=kernel, gamma='none', **second_args)
+        fields[0] = core.artyfox.Resize(fields[0], w, h // 2, kernel=kernel, gamma=vs.TRANSFER_LINEAR, **descale_args)
+        fields[1] = core.artyfox.Resize(fields[1], w, h // 2, kernel=kernel, gamma=vs.TRANSFER_LINEAR, **second_args)
     
     clip = core.std.Interleave(fields)
     clip = core.std.DoubleWeave(clip, tff)[::2]
@@ -1175,7 +1175,7 @@ def tp7_deband_mask(clip: vs.VideoNode, thr: float | list[float] = 8, scale: flo
         clip = core.std.Expr(clips[1:], 'x y max')
         
         if sub_w or sub_h:
-            clip = core.artyfox.Resize(clip, w, h, kernel='spline144', gamma='none')
+            clip = core.artyfox.Resize(clip, w, h, kernel='spline144', gamma=vs.TRANSFER_LINEAR)
         
         clip = core.std.Expr([clip, clips[0]], 'x y max')
     elif space == vs.GRAY:
@@ -1221,8 +1221,8 @@ def dehalo_alpha(clip: vs.VideoNode, rx: float = 2.0, ry: float = 2.0, darkstr: 
     def m4(var: float) -> int:
         return max(int(var / 4 + 0.5) * 4, 16)
     
-    halos = core.artyfox.Resize(clip, m4(w / rx), m4(h / ry), kernel='bicubic', gamma='none')
-    halos = core.artyfox.Resize(halos, w, h, kernel='bicubic', b=1, c=0, gamma='none')
+    halos = core.artyfox.Resize(clip, m4(w / rx), m4(h / ry), kernel='bicubic', gamma=vs.TRANSFER_LINEAR)
+    halos = core.artyfox.Resize(halos, w, h, kernel='bicubic', b=1, c=0, gamma=vs.TRANSFER_LINEAR)
     are = vs_convolution(clip, 'min/max')
     ugly = vs_convolution(halos, 'min/max')
     so = core.std.Expr(
@@ -1234,12 +1234,16 @@ def dehalo_alpha(clip: vs.VideoNode, rx: float = 2.0, ry: float = 2.0, darkstr: 
     if ss == 1.0:
         remove = vs_repair(clip, lets, 1)
     else:
-        remove = core.artyfox.Resize(clip, x := m4(w * ss), y := m4(h * ss), kernel='lanczos', taps=3, gamma='none')
-        remove = core.std.Expr([remove, vs_expand(lets).artyfox.Resize(x, y, kernel='bicubic', gamma='none')],
-                               'x y min')
-        remove = core.std.Expr([remove, vs_inpand(lets).artyfox.Resize(x, y, kernel='bicubic', gamma='none')],
-                               'x y max')
-        remove = core.artyfox.Resize(remove, w, h, kernel='lanczos', taps=3, gamma='none')
+        x = m4(w * ss)
+        y = m4(h * ss)
+        remove = core.artyfox.Resize(clip, x, y, kernel='lanczos', taps=3, gamma=vs.TRANSFER_LINEAR)
+        remove = core.std.Expr(
+            [remove, vs_expand(lets).artyfox.Resize(x, y, kernel='bicubic', gamma=vs.TRANSFER_LINEAR)], 'x y min'
+            )
+        remove = core.std.Expr(
+            [remove, vs_inpand(lets).artyfox.Resize(x, y, kernel='bicubic', gamma=vs.TRANSFER_LINEAR)], 'x y max'
+            )
+        remove = core.artyfox.Resize(remove, w, h, kernel='lanczos', taps=3, gamma=vs.TRANSFER_LINEAR)
     
     clip = core.std.Expr([clip, remove], f'x y < x x y - {darkstr} * - x x y - {brightstr} * - ?')
     
@@ -4175,7 +4179,7 @@ def rescaler(clip: vs.VideoNode, dx: float | None = None, dy: float | None = Non
         case None:
             resize_keys = {'src_left', 'src_top', 'src_width', 'src_height', 'b', 'c', 'taps', 'confine'}
             resize_args = {key: value for key, value in descale_args.items() if key in resize_keys}
-            clip = core.artyfox.Resize(clip, w, h, kernel=kernel, gamma='none', **resize_args)
+            clip = core.artyfox.Resize(clip, w, h, kernel=kernel, gamma=vs.TRANSFER_LINEAR, **resize_args)
         case Callable():
             clip = upscaler(clip, w, h, **{key: value for key, value in descale_args.items() if key in crop_keys})
         case _:
