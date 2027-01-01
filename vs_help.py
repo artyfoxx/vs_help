@@ -2072,9 +2072,9 @@ def sbr(clip: vs.VideoNode, planes: int | list[int] | None = None) -> vs.VideoNo
         case _:
             raise ValueError(f'{func_name}: invalid "planes"')
     
-    rg11 = core.artyfox.Convolution(clip, [1, 2, 1, 2, 4, 2, 1, 2, 1], planes=planes)
+    rg11 = core.artyfox.RemoveGrain(clip, [11 if i in planes else 0 for i in range(num_p)])
     rg11_d = core.artyfox.MakeDiff(clip, rg11, planes=planes)
-    rg11_dd = core.artyfox.Convolution(rg11_d, [1, 2, 1, 2, 4, 2, 1, 2, 1], planes=planes)
+    rg11_dd = core.artyfox.RemoveGrain(rg11_d, [11 if i in planes else 0 for i in range(num_p)])
     rg11_dd = core.artyfox.MakeDiff(rg11_d, rg11_dd, planes=planes)
     rg11_dd = core.std.Expr([rg11_dd, rg11_d], [expr[i] if i in planes else '' for i in range(num_p)])
     
